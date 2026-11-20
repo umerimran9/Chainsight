@@ -1,0 +1,150 @@
+"""Serve Chainsight's AML requests using the existing FlowShield Bybit workspace."""
+
+import argparse
+from functools import lru_cache
+from hmac import compare_digest
+import logging
+import os
+from pathlib import Path
+import sys
+from threading import Lock
+from typing import Literal
+
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, Header, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+import uvicorn
+
+
+DAYS = ("first", "second", "third")
+DEFAULT_WORKSPACE = Path(__file__).resolve().parent.parent / "Bybit_EC"
+DEFAULT_CODE = DEFAULT_WORKSPACE / "Flowshield_ICDM/FlowShield_ETH/P4_SARs_generation"
+LOGGER = logging.getLogger("uvicorn.error")
+
+
+class Query(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    query: str = Field(pattern=r"^(0x[0-9a-fA-F]{64}|[0-9]{1,15})$")
+
+    @field_validator("query", mode="before")
+    @classmethod
+    def normalize(cls, value):
+        return value.strip().lower() if isinstance(value, str) else value
+
+
+class TransferQuery(Query):
+    day: Literal["first", "second", "third"]
+    edge_id: str = Field(pattern=r"^[0-9]{1,15}$")
+
+
+def create_app(engine, days, report_root, gemini_model=None, api_key=None):
+    from investigation_reports import asset_key, collect_evidence, report_analysis, semantic_lookup
+
+    app = FastAPI(title="Chainsight Bybit inference", docs_url=None, redoc_url=None, openapi_url=None)
+    inference_lock = Lock()
+    gemini_lock = Lock()
+    gemini_ready = bool(gemini_model and (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")))
+
+    def authorize(authorization: str | None = Header(default=None)):
+        if api_key and not compare_digest((authorization or "").encode(), f"Bearer {api_key}".encode()):
+            raise HTTPException(401, "Invalid Bybit API credentials.")
+
+    def predict(query, selected_days):
+        try:
+            with inference_lock:
+                return engine.predict(query, days=selected_days, test_only=True)
+        except Exception as error:
+            if type(error) is LookupError:
+                raise HTTPException(404, {"code": "outside_coverage"}) from None
+            LOGGER.exception("Bybit classifier failed")
+            raise HTTPException(503, "Bybit model or prepared features are unavailable.") from None
+
+    @lru_cache(maxsize=32)
+    def evidence_for(query, day, edge_id):
+        if day not in days:
+            raise HTTPException(404, {"code": "outside_coverage"})
+        predictions = predict(query, (day,))
+        prediction = next((row for row in predictions if row["edge_id"] == edge_id), None)
+        if prediction is None:
+            raise HTTPException(404, {"code": "outside_coverage"})
+        try:
+            seed = semantic_lookup(engine.root, day, {edge_id})[edge_id]
+            evidence = collect_evidence(engine.root, day, seed, prediction)
+        except Exception:
+            LOGGER.exception("Bybit evidence lookup failed")
+            raise HTTPException(503, "Bybit evidence is unavailable for this transfer.") from None
+        evidence["prediction"].update({field: prediction[field] for field in (
+            "origin", "model_family", "weights_sha256", "features_sha256",
+        )})
+        return evidence
+
+    @app.post("/score/aml", dependencies=[Depends(authorize)])
+    def score(request: Query):
+        return {"predictions": predict(request.query, days), "gemini_available": gemini_ready}
+
+    @app.post("/score/aml/evidence", dependencies=[Depends(authorize)])
+    def evidence(request: TransferQuery):
+        result = evidence_for(request.query, request.day, request.edge_id)
+        return {
+            "rows": [{
+                "id": row["evidence_id"], "hash": row["hash"],
+                "from": row.get("from", ""), "to": row.get("to", ""),
+                "amount": row.get("value", ""), "asset": asset_key(row), "timestamp": float(row["timeStamp"]),
+                "relations": row["relations"], "depth": row["depth"],
+            } for row in result["transactions"]],
+            "missing_context": len(result["coverage"]["missing_files"]),
+            "truncated": bool(result["coverage"]["truncated"] or result["coverage"]["narrative_truncated"]),
+            "limitations": result["limitations"],
+        }
+
+    @app.post("/score/aml/report", dependencies=[Depends(authorize)])
+    def report(request: TransferQuery):
+        if not gemini_ready:
+            raise HTTPException(503, {"code": "gemini_unconfigured"})
+        result = evidence_for(request.query, request.day, request.edge_id)
+        directory = report_root / request.day / request.edge_id
+        try:
+            with gemini_lock:
+                directory.mkdir(parents=True, exist_ok=True)
+                analysis, provenance = report_analysis(result, directory, "gemini", gemini_model)
+        except Exception as error:
+            LOGGER.warning("Gemini report failed: %s", type(error).__name__)
+            raise HTTPException(502, {"code": "gemini_unavailable"}) from None
+        return {"analysis": analysis, "model": provenance["model"]}
+
+    return app
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--code-root", type=Path, default=DEFAULT_CODE)
+    parser.add_argument("--dataset-root", type=Path, default=DEFAULT_WORKSPACE / "Bybit_EC")
+    parser.add_argument("--fusion-root", type=Path, action="append")
+    parser.add_argument("--days", choices=DAYS, nargs="+", default=DAYS)
+    parser.add_argument("--gemini-model", help="An available Gemini model ID for the optional report")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    source = args.code_root.resolve()
+    if not (source / "bybit_inference.py").is_file():
+        parser.error("Use --code-root to point to the Bybit P4_SARs_generation folder.")
+    dataset = args.dataset_root.resolve()
+    if not (dataset / "semantic_awareness").is_dir():
+        parser.error("Use --dataset-root to point to the Bybit data folder containing semantic_awareness.")
+
+    load_dotenv(dataset.parent / ".env")
+    api_key = os.getenv("BYBIT_API_KEY")
+    if args.host not in ("127.0.0.1", "localhost", "::1") and not api_key:
+        parser.error("Set BYBIT_API_KEY before binding to a non-loopback address.")
+    sys.path.insert(0, str(source))
+    from bybit_inference import BybitInference
+
+    fusion_roots = args.fusion_root or [dataset / "FlowShield_GraphSAGE"]
+    days = tuple(dict.fromkeys(args.days))
+    engine = BybitInference(dataset, fusion_roots, dataset / "Inference_cache")
+    app = create_app(engine, days, dataset / "Chainsight_reports", args.gemini_model or os.getenv("GEMINI_MODEL"), api_key)
+    uvicorn.run(app, host=args.host, port=args.port, access_log=False)
+
+
+if __name__ == "__main__":
+    main()

@@ -45,38 +45,13 @@ export type ContractReport = {
   metrics: { lines: number; functions: number; externalCalls: number; payable: number; modifiers: number; pragma: string };
 };
 
-export type FlowNode = { id: string; depth: number; tags: string[]; inValue: number; outValue: number };
+export type FlowNode = { id: string; depth: number; inValue: number; outValue: number };
 export type FlowEdge = {
   id: string;
   from: string;
   to: string;
   value: number;
   amount: string;
-  asset: string; // ETH or the ERC-20 contract address
-  symbol: string;
-  blockNumber: number;
-  transactionIndex: number;
-  hash: string;
-  timeStamp: number;
-};
-export type AmlPattern = { name: string; score: number; detail: string };
-export type AmlReport = {
-  source: ScoreSource;
-  patternSource: ScoreSource;
-  note?: string;
-  root: string;
-  score: number;
-  level: RiskLevel;
-  patterns: AmlPattern[];
-  nodes: Omit<FlowNode, "inValue" | "outValue">[];
-  edges: FlowEdge[];
-};
-
-export type AmlTrace = {
-  query: string;
-  seedStatus?: "confirmed" | "pending" | "reverted" | "unverified";
-  issues: string[];
-  report: AmlReport | null;
 };
 
 export function levelOf(score: number): RiskLevel {

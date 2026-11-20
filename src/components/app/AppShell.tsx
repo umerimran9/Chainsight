@@ -35,7 +35,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
         </nav>
         <div className="hidden px-5 pt-8 text-xs leading-relaxed text-muted-foreground lg:block">
-          Ethereum mainnet · data via Etherscan
+          Ethereum mainnet · Etherscan and Bybit data
         </div>
       </aside>
       <main className="min-w-0 flex-1 px-5 py-8 lg:px-10">{children}</main>

@@ -34,13 +34,12 @@ export function FlowGraph({ nodes, edges, symbol, root, selected, onSelect }: { 
           );
         })}
         {nodes.map((n) => {
-          const p = layout.pos.get(n.id)!; const isRoot = n.id === root; const flag = n.tags.length > 0;
+          const p = layout.pos.get(n.id)!; const isRoot = n.id === root;
           const dim = selected && selected !== n.id && !link(n.id);
           return (
             <g key={n.id} transform={`translate(${p.x},${p.y})`} onClick={() => onSelect(n.id)} className="cursor-pointer" opacity={dim ? 0.35 : 1}>
-              <circle r={isRoot ? 14 : 11} fill={flag ? "var(--risk-high)" : isRoot ? "var(--primary)" : "var(--card)"} stroke={selected === n.id ? "var(--foreground)" : flag ? "var(--risk-high)" : "var(--primary)"} strokeWidth={selected === n.id ? 2.5 : 1.5} />
+              <circle r={isRoot ? 14 : 11} fill={isRoot ? "var(--primary)" : "var(--card)"} stroke={selected === n.id ? "var(--foreground)" : "var(--primary)"} strokeWidth={selected === n.id ? 2.5 : 1.5} />
               <text y={isRoot ? 30 : 26} textAnchor="middle" fontSize="10" fill="var(--foreground)" className="font-mono">{shortAddr(n.id)}</text>
-              {flag && <text y={-18} textAnchor="middle" fontSize="9" fill="var(--risk-high)">{n.tags[0]}</text>}
             </g>
           );
         })}

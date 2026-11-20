@@ -84,40 +84,12 @@ The report contains:
 
 ### 2.3 Anti-money-laundering analysis
 
-The AML module starts with either:
-
-- A 66-character Ethereum transaction hash, or
-- A 42-character Ethereum address.
-
-It retrieves confirmed direct ETH transfers and ERC-20 transfer events on demand.
-For a hash, the receipt determines execution status and the trace expands into
-later same-asset transactions. For a wallet, the trace starts from a recent
-sample of incoming and outgoing transfers. Each trace is bounded to three hops.
-The report includes the following features.
-
-- Laundering-risk score and risk level.
-- Number of addresses and transfers.
-- Observed transfer volume by asset, including repeat movements across hops.
-- Detected behavioral patterns.
-- Interactive address-flow graph.
-- Value-over-time chart.
-- Top addresses by received and sent value.
-- Clickable address details.
-- Transfer table with Etherscan links.
-- CSV export for the selected asset with exact transfer amounts.
-- Coverage messages when requests fail or the trace hits a sampling limit.
-
-Detected heuristic patterns include:
-
-- Same-asset fan-out and fan-in.
-- Mixer exposure.
-- Round ETH amounts.
-- Possible peeling patterns.
-- Multi-hop activity.
-- Rapid movement.
-
-Known Tornado Cash addresses are tagged as mixer exposure using the
-address-to-label map in `src/lib/types.ts`.
+The AML module accepts a full Ethereum transaction hash or a numeric Bybit
+transfer ID. It runs the Bybit classifier for every eligible matching transfer
+and displays the verdict, score, and dataset day. An unmatched query returns a
+coverage message. An analyst can inspect the asset-specific evidence graph,
+read and export transfer records, and request a Gemini report with linked
+evidence citations when configured.
 
 ## 3. Application navigation and pages
 
@@ -149,7 +121,7 @@ The shell:
 - Uses a left sidebar on large screens.
 - Switches to horizontally scrollable navigation on smaller screens.
 - Wraps all routes in the shared application frame.
-- Displays the Ethereum mainnet and Etherscan data-source note.
+- Displays the Ethereum mainnet, Etherscan, and Bybit data-source note.
 - Uses the shared `PageHeader`, `Panel`, `Stat`, `RiskBadge`, `ScoreDial`, and
   `SourceNote` components for consistent presentation.
 
@@ -184,7 +156,9 @@ validate input with Zod before calling external services or scoring logic:
 | `scoreAddress` | Ethereum address and limit from 5 to 200 | Fetches address transactions from Etherscan and scores them. |
 | `scoreTransactions` | Up to 5,000 transaction objects | Scores imported or manually supplied transactions. |
 | `scanContractCode` | Solidity source from 10 to 200,000 characters | Produces a contract vulnerability report. |
-| `traceFunds` | Trimmed hash or address query | Retrieves transfers, builds a graph, and produces an AML report. |
+| `scoreAml` | Ethereum transaction hash or Bybit transfer ID | Runs the Bybit classifier. |
+| `getAmlEvidence` | Query, dataset day, transfer ID | Retrieves the selected transfer's prepared evidence. |
+| `generateAmlReport` | Query, dataset day, transfer ID | Requests the Bybit Gemini report. |
 
 These functions run on the server so API keys and model-service credentials
 are not exposed to browser code.
@@ -195,14 +169,8 @@ Etherscan integration is isolated in
 [`src/lib/etherscan.server.ts`](../src/lib/etherscan.server.ts). It uses the
 Etherscan V2 API with `chainid=1` for Ethereum mainnet.
 
-Supported operations are:
-
-- Address transaction history using `account / txlist`.
-- ERC-20 address history using `account / tokentx`.
-- Transaction lookup using `proxy / eth_getTransactionByHash`.
-- Receipt lookup using `proxy / eth_getTransactionReceipt`.
-- Block lookup using `proxy / eth_getBlockByNumber` to obtain a timestamp.
-- Seed token decimals using the token contract at the transaction block.
+The transaction module retrieves address history using `account / txlist`.
+Bybit AML looks up transactions and evidence from the local prepared dataset.
 
 The integration normalizes Etherscan's string fields into the application
 transaction model:
@@ -217,8 +185,8 @@ The server spaces Etherscan requests by 400 ms per process and applies a timeout
 ### 4.4 Scoring service abstraction
 
 All scoring passes through
-[`src/lib/models.server.ts`](../src/lib/models.server.ts). The abstraction
-supports two sources:
+[`src/lib/models.server.ts`](../src/lib/models.server.ts). Transaction and
+contract scoring support two sources:
 
 - **Model mode:** calls an analyst-owned model service.
 - **Heuristic mode:** uses the built-in transparent rules when the model URL is
@@ -226,6 +194,9 @@ supports two sources:
 
 The frontend receives the same response shapes in both modes. The UI displays
 the source and an explanatory fallback note when applicable.
+
+AML calls the separate Bybit Python service. A missing model, unavailable
+service, or uncovered transaction produces a message without a score.
 
 ## 5. Scoring and detection logic
 
@@ -275,23 +246,15 @@ Severity is derived from probability:
 This is static pattern detection. It is not a replacement for a complete
 manual audit, symbolic execution, fuzzing, or formal verification.
 
-### 5.3 AML heuristic scoring
+### 5.3 Bybit AML scoring
 
-The AML engine builds nodes and edges from confirmed positive-value transfers.
-It uses block and transaction order to follow later movements of the same
-asset. The graph and value totals use the selected asset.
-
-Pattern contributions include:
-
-- Fan-out occurs when one address sends the same asset to at least four recipients.
-- Fan-in occurs when one address receives the same asset from at least four senders.
-- Mixer exposure: a known mixer address is present.
-- Round amounts: a significant share of transfers are exact round ETH values.
-- Possible peeling looks for slightly smaller outgoing transfers of the same asset.
-- Multi-hop activity indicates the sampled graph reaches at least two hops with enough transfers.
-- Rapid movement looks for repeated short gaps between transactions of the same asset from one sender.
-
-The score starts at 5, adds pattern contributions, and is clamped to 0-99.
+The Python adapter calls `BybitInference.predict` with the configured dataset
+days and held-out test transfers. The engine looks up the prepared
+GraphSAGE and Llama embeddings, applies the saved normalization, and runs the
+trained fusion classifier. The page displays the predicted label and
+flagged-class score without converting either to a heuristic risk tier. Gemini
+reports are requested separately and use the selected transfer's prepared
+investigation evidence.
 
 ## 6. Data contracts
 
@@ -324,10 +287,9 @@ and recommendation.
 
 ### AML report
 
-`AmlTrace` contains the original query, seed execution status, coverage messages,
-and an `AmlReport` when supported evidence is present. `AmlReport` records the
-score and indicator sources along with the graph. Each `FlowEdge` has a transfer
-ID, asset, exact decimal amount, hash, and blockchain position.
+`BybitScore` contains predictions per transfer and Gemini availability.
+`BybitEvidence` contains transfer records and coverage details.
+`BybitReport` contains the Gemini analysis, evidence citations, and model ID.
 
 ## 7. CSV behavior
 
@@ -380,10 +342,11 @@ success-shaped results:
 - Zod rejects invalid server-function input.
 - Page actions show failures through toast notifications.
 - Etherscan failures are logged on the server and returned to the user.
-- Model-service failures fall back to heuristic scoring while adding a source
-  note.
+- Transaction and contract model-service failures use their rules and add a
+  source note.
 - Empty results receive an explicit message.
-- AML displays pending, reverted, unverified, and partial traces in the results area.
+- AML reports uncovered queries and unavailable services, while evidence coverage
+  and Gemini errors appear alongside the selected transfer.
 - The root route provides a 404 screen.
 - The root error boundary logs errors, reports them through the Lovable error
   reporter, and offers retry/navigation actions.
@@ -396,15 +359,25 @@ The following server-side environment variables are supported:
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `ETHERSCAN_API_KEY` | Required for live blockchain queries | Authenticates Etherscan V2 requests. |
-| `MODEL_API_URL` | Optional | Base URL for the analyst's model service. |
-| `MODEL_API_KEY` | Optional | Bearer token sent to the model service when configured. |
+| `MODEL_API_URL` | Optional | Base URL for transaction and contract scoring. |
+| `MODEL_API_KEY` | Optional | Bearer token sent to the transaction and contract model service. |
+| `BYBIT_API_URL` | Optional | Bybit service URL. Defaults to `http://127.0.0.1:8765`. |
+| `BYBIT_API_KEY` | Optional for local use | Shared bearer token for the Bybit service. |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | For Gemini reporting | Python service credentials and enabled model ID. |
 
-The model service is expected to expose:
+The transaction and contract model service exposes:
 
 ```text
 POST /score/transactions
 POST /score/contract
+```
+
+The Bybit service exposes:
+
+```text
 POST /score/aml
+POST /score/aml/evidence
+POST /score/aml/report
 ```
 
 Model calls are made only from server code. Secret values must remain in the
@@ -441,6 +414,8 @@ The current tests cover:
 - Low-risk scoring for a plain transfer.
 - Presence of all eight contract vulnerability labels.
 - Detection of `tx.origin` access-control risk.
+- Bybit request validation, multi-transfer predictions, uncovered queries,
+  unavailable service handling, and separate report errors.
 
 Tests are located under
 [`src/test/`](../src/test/). The test setup uses Vitest and Testing Library
@@ -454,11 +429,8 @@ service access.
   history are implemented in the inspected code.
 - Etherscan API access requires a configured key.
 - Etherscan rate limits and availability affect live queries.
-- AML tracing is bounded to three hops, sampled branches, and downstream block
-  ranges of up to 50,000 blocks. The live view covers direct ETH and ERC-20
-  transfers on Ethereum mainnet. Internal ETH and NFTs are outside its scope.
-- The live trace supports rule-based triage. Trained Bybit GraphSAGE scoring
-  requires prepared features for the queried transaction.
+- AML coverage is limited to Bybit test transfers with prepared features in
+  the configured days. Its evidence comes from the prepared fund-flow data.
 - Mixer identification is based on a static address map and can become stale.
 - Heuristic scores indicate signals, not proof of criminal activity or code
   exploitability.
@@ -475,9 +447,9 @@ service access.
 2. Sort by score and inspect the highest-risk transactions.
 3. Review the factor explanation rather than relying only on the aggregate
    score.
-4. Use **Anti-Money Laundering** on important hashes or addresses to inspect
-   counterparties and follow-on movement.
-5. Review mixer tags, fan-in/fan-out behavior, timing, and round amounts.
+4. Use **Anti-Money Laundering** on a covered hash or transfer ID and inspect
+   the model prediction and its transfer evidence.
+5. Request a Gemini report and open its evidence citations before using the findings.
 6. If a contract is involved, open **Contract Vulnerabilities**, paste its
    verified Solidity source, and review line-level findings.
 7. Export transaction, flow, or contract results for case management.

@@ -1,180 +1,199 @@
+import { useState, type FormEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useMemo, useState } from "react";
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Download, Loader2 } from "lucide-react";
-import { traceFunds } from "@/lib/analysis.functions";
-import { toCsv } from "@/lib/csv";
-import { shortAddr, type AmlReport, type AmlTrace, type FlowEdge } from "@/lib/types";
 import { FlowGraph } from "@/components/app/FlowGraph";
-import { PageHeader, Panel, RiskBadge, ScoreDial, Stat, downloadFile, riskColor } from "@/components/app/ui-bits";
+import { downloadFile, PageHeader, Panel, RiskBadge } from "@/components/app/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { generateAmlReport, getAmlEvidence, scoreAml } from "@/lib/analysis.functions";
+import { bybitQuery, type BybitEvidence, type BybitReport, type BybitScore, type BybitTransferQuery } from "@/lib/bybit";
+import { toCsv } from "@/lib/csv";
+import { shortAddr, type FlowEdge, type FlowNode } from "@/lib/types";
 
 export const Route = createFileRoute("/aml")({
-  head: () => ({
-    meta: [
-      { title: "Anti-Money Laundering Detection — Chainsight" },
-      { name: "description", content: "Trace Ethereum fund flows from a transaction hash or address and detect laundering patterns." },
-      { property: "og:title", content: "Anti-Money Laundering Detection — Chainsight" },
-      { property: "og:description", content: "Fund-flow tracing and laundering pattern detection for Ethereum." },
-    ],
-  }),
+  head: () => ({ meta: [
+    { title: "Bybit AML Investigation — Chainsight" },
+    { name: "description", content: "Look up a Bybit transaction and investigate its model prediction and transfer evidence." },
+  ] }),
   component: AmlPage,
 });
 
-const tt = { contentStyle: { background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 6, fontSize: 12 } };
-
 function AmlPage() {
-  const trace = useServerFn(traceFunds);
-  const [q, setQ] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<AmlTrace | null>(null);
+  const score = useServerFn(scoreAml);
+  const [query, setQuery] = useState("");
+  const [result, setResult] = useState<(BybitScore & { query: string }) | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const go = async () => {
-    setLoading(true);
+  const [pending, setPending] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const parsed = bybitQuery.safeParse({ query });
     setResult(null);
-    setError(null);
-    try {
-      const response = await trace({ data: { query: q } });
-      setError(response.error);
-      setResult(response.trace);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Unable to trace funds.");
-    } finally {
-      setLoading(false);
+    if (!parsed.success) {
+      setError("Enter a full Ethereum transaction hash or a Bybit transfer ID.");
+      return;
     }
-  };
+    setError(null);
+    setPending(true);
+    try {
+      const response = await score({ data: parsed.data });
+      setError(response.error);
+      if (response.result) setResult({ ...response.result, query: parsed.data.query });
+    } catch {
+      setError("Could not reach the Chainsight server. Try again.");
+    } finally {
+      setPending(false);
+    }
+  }
+
   return (
     <div className="mx-auto max-w-7xl">
-      <PageHeader eyebrow="Module 3" title="Anti-money laundering detection" description="Check an Ethereum mainnet transaction hash or wallet address for risk indicators using current Etherscan data." />
+      <PageHeader eyebrow="Module 3" title="Bybit AML investigation" description="Run the trained Bybit classifier and inspect the transfer evidence behind your investigation." />
       <Panel className="mb-6">
-        <form className="flex flex-wrap gap-3" onSubmit={(e) => { e.preventDefault(); go(); }}>
-          <Input aria-label="Ethereum transaction hash or wallet address" maxLength={66} className="min-w-72 flex-1 font-mono" placeholder="0x… transaction hash or address" value={q} onChange={(e) => setQ(e.target.value)} />
-          <Button type="submit" disabled={loading || !q.trim()}>{loading && <Loader2 className="h-4 w-4 animate-spin" />}{loading ? "Tracing funds…" : "Trace & analyse"}</Button>
+        <form className="flex flex-wrap gap-3" onSubmit={submit}>
+          <Input aria-label="Ethereum transaction hash or Bybit transfer ID" className="min-w-52 flex-1 font-mono" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Transaction hash or Bybit transfer ID" />
+          <Button type="submit" disabled={pending || !query.trim()}>{pending && <Loader2 className="animate-spin" />}{pending ? "Running classifier…" : "Analyze transaction"}</Button>
         </form>
-        <p className="mt-2 text-xs text-muted-foreground">Checks confirmed direct ETH and ERC-20 transfers across up to three hops. Each expansion looks up to 50,000 blocks ahead. Internal ETH and NFT activity are outside this trace.</p>
+        <p className="mt-2 text-xs text-muted-foreground">Coverage is limited to configured Bybit test transfers with prepared GraphSAGE and Llama features.</p>
         {error && <p className="mt-3 text-sm text-destructive" role="alert">{error}</p>}
       </Panel>
-      {result && <>
-        {result.issues.length > 0 && <Panel className="mb-6" title="Trace coverage">
-          <ul className="space-y-1 break-words text-sm text-muted-foreground">{result.issues.map((issue) => <li key={issue}>{issue}</li>)}</ul>
-        </Panel>}
-        {result.report ? <AmlResult key={result.query} report={result.report} query={result.query} /> : <Panel>
-          <p className="text-sm text-muted-foreground" role="status">{result.seedStatus === "pending" ? "This transaction is pending. Check again after it is confirmed." :
-            result.seedStatus === "reverted" ? "This transaction reverted. No successful transfers were recorded for it." :
-            result.seedStatus === "unverified" ? "The transaction was found, but its execution status could not be verified." :
-            "No confirmed, supported transfers were found in the available trace."}</p>
-        </Panel>}
-      </>}
+      {result && <Predictions key={result.query} {...result} />}
     </div>
   );
 }
 
-function assetLabels(edges: FlowEdge[]) {
-  const labels = new Map<string, string>();
-  for (const edge of edges) {
-    if (!labels.has(edge.asset) || edge.symbol !== "ERC-20") labels.set(edge.asset, edge.symbol);
-  }
-  return labels;
+function Predictions({ query, predictions, gemini_available }: BybitScore & { query: string }) {
+  const [selected, setSelected] = useState<BybitTransferQuery | null>(null);
+  return <>
+    <Panel className="mb-6" title="GraphSAGE + Llama classifier predictions">
+      <div className="overflow-auto">
+        <table className="w-full text-left text-sm">
+          <thead className="text-muted-foreground"><tr><th className="py-2">Transfer ID</th><th>Dataset day</th><th>Type</th><th>Verdict</th><th>Model score</th><th><span className="sr-only">Actions</span></th></tr></thead>
+          <tbody>{predictions.map((row) => <tr key={`${row.day}:${row.edge_id}`} className="border-t border-border">
+            <td className="py-2 font-mono">{row.edge_id}</td><td className="capitalize">{row.day}</td><td>{row.transaction_type.replaceAll("_", " ")}</td>
+            <td><RiskBadge level={row.pred_label ? "high" : "none"}>{row.pred_label ? "Flagged for review" : "Not flagged"}</RiskBadge></td>
+            <td className="font-mono">{(100 * row.prob_1).toPrecision(5)}%</td>
+            <td className="text-right"><Button size="sm" variant="outline" onClick={() => setSelected({ query, day: row.day, edge_id: row.edge_id })}>Inspect</Button></td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+      <p className="mt-3 text-xs text-muted-foreground">Scores are the classifier’s flagged-class output. Review the supporting evidence before drawing conclusions.</p>
+    </Panel>
+    {selected && <Investigation key={`${selected.day}:${selected.edge_id}`} transfer={selected} canReport={gemini_available} />}
+  </>;
 }
 
-function downloadTransfers(edges: FlowEdge[], symbol: string) {
-  const csvSymbol = /^[=+\-@]/.test(symbol) ? `'${symbol}` : symbol;
-  const rows = edges.map(({ id, hash, from, to, amount, asset, blockNumber, transactionIndex, timeStamp }) => ({
-    id, hash, from, to, amount, asset, symbol: csvSymbol, blockNumber, transactionIndex, timeStamp,
-  }));
-  downloadFile("fund-flow.csv", toCsv(rows));
-}
+function Investigation({ transfer, canReport }: { transfer: BybitTransferQuery; canReport: boolean }) {
+  const fetchEvidence = useServerFn(getAmlEvidence);
+  const fetchReport = useServerFn(generateAmlReport);
+  const [report, setReport] = useState<BybitReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const investigation = useQuery({
+    queryKey: ["bybit-evidence", transfer.query, transfer.day, transfer.edge_id],
+    queryFn: () => fetchEvidence({ data: transfer }),
+    retry: false,
+  });
+  const evidence = investigation.data?.result;
+  const evidenceError = investigation.data?.error ?? (investigation.isError ? "Could not load evidence from Chainsight." : null);
 
-function AmlResult({ report, query }: { report: AmlReport; query: string }) {
-  const [sel, setSel] = useState<string | null>(null);
-  const assets = useMemo(() => assetLabels(report.edges), [report.edges]);
-  const [asset, setAsset] = useState(report.edges[0]!.asset);
-  const symbol = assets.get(asset) ?? "ERC-20";
-  const edges = useMemo(() => report.edges.filter((edge) => edge.asset === asset), [report.edges, asset]);
-  const nodes = useMemo(() => {
-    const byAddress = new Map(report.nodes.map((node) => [node.id, { ...node, inValue: 0, outValue: 0 }]));
-    const included = new Set<string>();
-    for (const edge of edges) {
-      included.add(edge.from);
-      included.add(edge.to);
-      byAddress.get(edge.from)!.outValue += edge.value;
-      byAddress.get(edge.to)!.inValue += edge.value;
+  async function generateReport() {
+    setError(null);
+    setPending(true);
+    try {
+      const response = await fetchReport({ data: transfer });
+      setError(response.error);
+      if (response.result) setReport(response.result);
+    } catch {
+      setError("Could not reach the Chainsight server. Try again.");
+    } finally {
+      setPending(false);
     }
-    return [...included].map((id) => byAddress.get(id)!);
-  }, [edges, report.nodes]);
-  const node = nodes.find((n) => n.id === sel);
-  const total = edges.reduce((s, e) => s + e.value, 0);
-  const quantity = (value: number) => value.toLocaleString("en-US", { maximumSignificantDigits: 8 });
-  const timeline = useMemo(() => {
-    const m = new Map<string, number>();
-    edges.filter((e) => e.timeStamp).sort((a, b) => a.timeStamp - b.timeStamp).forEach((e) => { const d = new Date(e.timeStamp * 1000).toISOString().slice(0, 10); m.set(d, (m.get(d) ?? 0) + e.value); });
-    return [...m.entries()].map(([date, value]) => ({ date, value }));
-  }, [edges]);
-  const top = [...nodes].sort((a, b) => b.inValue - a.inValue).slice(0, 8).map((n) => ({ id: shortAddr(n.id), received: n.inValue, sent: n.outValue }));
+  }
 
-  return (
-    <>
-      <Panel className="mb-6">
-        <p className="text-sm text-muted-foreground">{report.source === "model" ? "Score from the connected model service." : "Rule-based score from observed Etherscan activity."} Activity near a seed may involve unrelated funds. A risk indicator warrants review.</p>
-        {report.note && <p className="mt-2 text-sm text-muted-foreground">{report.note}</p>}
-        <label className="mt-3 flex items-center gap-3 text-sm">Asset view
-          <select className="rounded border border-border bg-background px-2 py-1" value={asset} onChange={(e) => { setAsset(e.target.value); setSel(null); }}>
-            {[...assets].map(([id, label]) => <option key={id} value={id}>{id === "ETH" ? label : `${label} (${shortAddr(id)})`}</option>)}
-          </select>
-        </label>
-      </Panel>
-      <div className="mb-6 grid gap-4 md:grid-cols-[auto_1fr]">
-        <Panel><ScoreDial score={report.score} level={report.level} label="AML indicators" /></Panel>
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-          <Stat label="Addresses" value={nodes.length} />
-          <Stat label="Transfers" value={edges.length} />
-          <Stat label="Transfer volume" value={quantity(total)} hint={symbol} />
-          <Stat label="Trace origin" value={shortAddr(query)} hint={query.length === 66 ? "Seed transaction" : "Wallet"} />
-        </div>
+  return <>
+    <Panel className="mb-6" title={`Transfer ${transfer.edge_id}`}>
+      <div className="flex flex-wrap gap-3">
+        {evidenceError && <Button variant="outline" onClick={() => investigation.refetch()} disabled={investigation.isFetching}>Retry evidence lookup</Button>}
+        {evidence && <Button onClick={generateReport} disabled={pending || !canReport}>Generate Gemini report</Button>}
       </div>
-      <Panel className="mb-6" title="Observed transfer flow" action={<span className="text-xs text-muted-foreground">Click an address to focus · width by {symbol} amount</span>}>
-        <FlowGraph nodes={nodes} edges={edges} symbol={symbol} root={report.root} selected={sel} onSelect={(id) => setSel(sel === id ? null : id)} />
-      </Panel>
-      <div className="mb-6 grid gap-5 lg:grid-cols-3">
-        <Panel title={report.patternSource === "model" ? "Model indicators" : "Rule-based indicators"}>
-          {report.patterns.length ? <div className="space-y-3">{report.patterns.map((p) => (
-            <div key={p.name}><div className="flex items-center justify-between text-sm"><span className="font-medium text-foreground">{p.name}</span><span className="font-mono text-xs text-muted-foreground">+{p.score}</span></div>
-              <div className="mt-1 h-1.5 rounded-full bg-muted"><div className="h-full rounded-full" style={{ width: `${Math.min(100, p.score * 2.2)}%`, background: riskColor(p.score >= 30 ? "high" : p.score >= 12 ? "medium" : "low") }} /></div>
-              <p className="mt-1 text-xs text-muted-foreground">{p.detail}</p></div>))}</div>
-            : <p className="text-xs text-muted-foreground">No indicators matched the sampled activity.</p>}
-        </Panel>
-        <Panel title="Value over time">
-          <ResponsiveContainer width="100%" height={220}>
-            <AreaChart data={timeline}><CartesianGrid stroke="var(--border)" vertical={false} /><XAxis dataKey="date" tick={{ fontSize: 10, fill: "var(--muted-foreground)" }} /><YAxis tick={{ fontSize: 10, fill: "var(--muted-foreground)" }} width={36} /><Tooltip {...tt} /><Area dataKey="value" stroke="var(--chart-1)" fill="var(--chart-1)" fillOpacity={0.15} /></AreaChart>
-          </ResponsiveContainer>
-        </Panel>
-        <Panel title="Top addresses by value">
-          <ResponsiveContainer width="100%" height={220}>
-            <BarChart data={top} layout="vertical"><XAxis type="number" hide /><YAxis type="category" dataKey="id" width={84} tick={{ fontSize: 10, fill: "var(--muted-foreground)", fontFamily: "var(--font-mono)" }} /><Tooltip {...tt} cursor={{ fill: "var(--muted)" }} /><Bar dataKey="received" stackId="a" fill="var(--chart-1)" /><Bar dataKey="sent" stackId="a" fill="var(--chart-3)" radius={[0, 3, 3, 0]} /></BarChart>
-          </ResponsiveContainer>
-        </Panel>
-      </div>
-      <div className="grid gap-5 lg:grid-cols-5">
-        <Panel className="lg:col-span-2" title="Address details">
-          {node ? (
-            <div className="space-y-2 text-sm">
-              <a href={`https://etherscan.io/address/${node.id}`} target="_blank" rel="noreferrer" className="block break-all font-mono text-xs underline decoration-border underline-offset-2">{node.id}</a>
-              <div className="flex gap-2">{node.id === report.root && <RiskBadge level="none">origin</RiskBadge>}{node.tags.map((t) => <RiskBadge key={t} level="high">{t}</RiskBadge>)}</div>
-              <div className="grid grid-cols-2 gap-3 pt-2"><Stat label="Received" value={quantity(node.inValue)} hint={symbol} /><Stat label="Sent" value={quantity(node.outValue)} hint={symbol} /></div>
-            </div>
-          ) : <p className="text-sm text-muted-foreground">Select an address in the flow graph.</p>}
-        </Panel>
-        <Panel className="lg:col-span-3" title="Transfers" action={<Button size="sm" variant="outline" onClick={() => downloadTransfers(edges, symbol)}><Download className="h-3.5 w-3.5" />Export</Button>}>
-          <div className="max-h-80 overflow-auto"><table className="w-full text-xs">
-            <thead className="sticky top-0 bg-card text-left text-muted-foreground"><tr className="border-b border-border"><th className="py-2 font-medium">Hash</th><th className="font-medium">From</th><th className="font-medium">To</th><th className="text-right font-medium">{symbol}</th></tr></thead>
-            <tbody className="font-mono">{edges.map((e) => (
-              <tr key={e.id} className="border-b border-border/60"><td className="py-1.5"><a href={`https://etherscan.io/tx/${e.hash}`} target="_blank" rel="noreferrer" className="hover:underline">{shortAddr(e.hash)}</a></td>
-                <td><button onClick={() => setSel(e.from)} className="hover:underline">{shortAddr(e.from)}</button></td><td><button onClick={() => setSel(e.to)} className="hover:underline">{shortAddr(e.to)}</button></td><td className="text-right">{e.amount}</td></tr>))}</tbody>
-          </table></div>
-        </Panel>
-      </div>
-    </>
-  );
+      {(pending || investigation.isFetching) && <p className="mt-2 text-sm text-muted-foreground" role="status">{pending ? "Generating report…" : "Loading evidence…"}</p>}
+      {evidence && !canReport && <p className="mt-2 text-xs text-muted-foreground">Gemini reporting becomes available when a key and model are configured on the Bybit service.</p>}
+      {(evidenceError || error) && <p className="mt-2 text-sm text-destructive" role="alert">{evidenceError || error}</p>}
+    </Panel>
+    {report && <GeminiReport report={report} />}
+    {evidence && <EvidencePanel evidence={evidence} />}
+  </>;
+}
+
+function GeminiReport({ report }: { report: BybitReport }) {
+  const { summary, observations, potential_red_flags, limitations, recommended_review } = report.analysis;
+  return <Panel className="mb-6" title="Gemini investigation report">
+    <p className="mb-3 text-xs text-muted-foreground">{report.model}</p>
+    {[summary, ...observations, ...potential_red_flags].map((finding, index) => <div className="mb-4" key={index}>
+      <h3 className="font-medium">{finding.title}</h3>
+      <p className="text-sm text-muted-foreground">{finding.description}</p>
+      <div className="flex flex-wrap gap-2 text-xs">{[...new Set(finding.evidence_ids)].map((id) => <a key={id} className="text-primary underline" href={`#${id}`}>{id}</a>)}</div>
+    </div>)}
+    <h3 className="font-medium">Review actions</h3>
+    <ul className="list-inside list-disc text-sm text-muted-foreground">{recommended_review.map((item, index) => <li key={index}>{item}</li>)}</ul>
+    <h3 className="mt-3 font-medium">Report limitations</h3>
+    <ul className="list-inside list-disc text-sm text-muted-foreground">{limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+  </Panel>;
+}
+
+function downloadEvidence(rows: BybitEvidence["rows"]) {
+  const csv = toCsv(rows.map(({ relations, ...row }) => {
+    const cells: Record<string, string | number> = {};
+    for (const [key, value] of Object.entries(row)) {
+      cells[key] = typeof value === "string" && /^\s*[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+    }
+    return { ...cells, relations: relations.join(", ") };
+  }));
+  downloadFile("bybit-evidence.csv", csv);
+}
+
+function EvidencePanel({ evidence }: { evidence: BybitEvidence }) {
+  const assets = [...new Set(evidence.rows.map((row) => row.asset))];
+  const [asset, setAsset] = useState(assets[0] ?? "");
+  const [selected, setSelected] = useState<string | null>(null);
+  const root = evidence.rows.find((row) => row.relations.includes("seed"))?.from ?? "";
+  const nodes = new Map<string, FlowNode>();
+  const edges: FlowEdge[] = [];
+  function node(id: string, depth: number) {
+    if (!nodes.has(id)) nodes.set(id, { id, depth: id === root ? 0 : depth, inValue: 0, outValue: 0 });
+    return nodes.get(id)!;
+  }
+  for (const row of evidence.rows) {
+    const value = Number(row.amount);
+    if (row.asset !== asset || !row.from || !row.to || !Number.isFinite(value) || value <= 0) continue;
+    const depth = row.relations.includes("upstream") ? -row.depth : row.depth;
+    node(row.from, depth).outValue += value;
+    node(row.to, depth + 1).inValue += value;
+    edges.push({ id: row.id, from: row.from, to: row.to, value, amount: row.amount });
+  }
+  return <Panel className="mb-6" title="Bybit transfer evidence" action={
+    <Button size="sm" variant="outline" onClick={() => downloadEvidence(evidence.rows)}><Download />Export CSV</Button>
+  }>
+    <p className="mb-3 text-sm text-muted-foreground">{evidence.rows.length} transfer records · {evidence.missing_context} missing context files{evidence.truncated ? " · Evidence was truncated" : ""}</p>
+    <label className="mb-3 flex items-center gap-2 text-sm">Graph asset
+      <select className="rounded border border-border bg-background p-1" value={asset} onChange={(event) => { setAsset(event.target.value); setSelected(null); }}>
+        {assets.map((item) => <option key={item}>{item}</option>)}
+      </select>
+    </label>
+    {edges.length > 0 && <FlowGraph nodes={[...nodes.values()]} edges={edges} symbol={asset} root={root} selected={selected} onSelect={(id) => setSelected(selected === id ? null : id)} />}
+    {selected && <p className="mt-2 break-all font-mono text-xs">{selected}</p>}
+    <div className="my-4 overflow-auto"><table className="w-full text-left text-xs">
+      <thead className="text-muted-foreground"><tr><th>Evidence</th><th>From</th><th>To</th><th>Amount</th><th>Asset</th><th>Relation</th></tr></thead>
+      <tbody>{evidence.rows.map((row) => <tr key={row.id} id={row.id} className="border-t border-border target:bg-muted">
+        <td className="py-2 font-mono"><a className="text-primary underline" href={`https://etherscan.io/tx/${row.hash}`} target="_blank" rel="noreferrer">{row.id}</a></td>
+        <td title={row.from}>{shortAddr(row.from)}</td><td title={row.to}>{shortAddr(row.to)}</td><td>{row.amount}</td><td>{row.asset}</td><td>{row.relations.join(", ")}</td>
+      </tr>)}</tbody>
+    </table></div>
+    <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">Evidence limits</summary>
+      <ul className="mt-2 list-inside list-disc">{evidence.limitations.map((limit) => <li key={limit}>{limit}</li>)}</ul>
+    </details>
+  </Panel>;
 }

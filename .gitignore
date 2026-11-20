@@ -15,6 +15,7 @@ dist-ssr
 .tanstack/**
 .nitro
 *.local
+__pycache__/
 .env
 .env.*
 !.env.example

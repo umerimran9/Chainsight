@@ -3,18 +3,19 @@
  * (e.g. a Python API serving the trained .pkl models). Otherwise a transparent rule-based
  * fallback produces scores with the same response shape.
  */
+import type { ZodType } from "zod";
+import { bybitEvidence, bybitReport, bybitScore, type BybitTransferQuery } from "./bybit";
 import {
   MIXERS, VULN_LABELS, levelOf,
-  type AmlPattern, type AmlReport, type ContractReport, type Factor, type FlowEdge,
+  type ContractReport, type Factor,
   type ScoreResponse, type ScoredTx, type Tx, type VulnLabel, type VulnResult,
 } from "./types";
 
-async function callModel<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T | null> {
+async function callModel<T>(path: string, body: unknown): Promise<T | null> {
   const base = process.env["MODEL_API_URL"];
   if (!base) return null;
   const res = await fetch(`${base.replace(/\/$/, "")}${path}`, {
     method: "POST",
-    ...(signal ? { signal } : {}),
     headers: { "content-type": "application/json", ...(process.env["MODEL_API_KEY"] ? { authorization: `Bearer ${process.env["MODEL_API_KEY"]}` } : {}) },
     body: JSON.stringify(body),
   });
@@ -162,75 +163,36 @@ export async function scanContract(code: string): Promise<ContractReport> {
   return base;
 }
 
-// ---------------- AML ----------------
-export function heuristicAml(root: string, edges: FlowEdge[], depthOf: Map<string, number>): Omit<AmlReport, "source" | "patternSource"> {
-  const nodes = new Map<string, AmlReport["nodes"][number]>();
-  const node = (id: string) => {
-    if (!nodes.has(id)) nodes.set(id, { id, depth: depthOf.get(id) ?? 0, tags: MIXERS[id] ? [MIXERS[id]] : [] });
-  };
-  edges.forEach((edge) => { node(edge.from); node(edge.to); });
-  const outDeg = new Map<string, Set<string>>(); const inDeg = new Map<string, Set<string>>();
-  const outgoing = new Map<string, FlowEdge[]>();
-  const activity = new Map<string, Map<string, number>>();
-  for (const edge of edges) {
-    const from = `${edge.asset}:${edge.from}`;
-    const to = `${edge.asset}:${edge.to}`;
-    if (edge.from !== edge.to) {
-      (outDeg.get(from) ?? outDeg.set(from, new Set()).get(from)!).add(edge.to);
-      (inDeg.get(to) ?? inDeg.set(to, new Set()).get(to)!).add(edge.from);
-      (outgoing.get(from) ?? outgoing.set(from, []).get(from)!).push(edge);
-    }
-    if (edge.timeStamp > 0) {
-      (activity.get(from) ?? activity.set(from, new Map()).get(from)!).set(edge.hash, edge.timeStamp);
-    }
-  }
-
-  const patterns: AmlPattern[] = [];
-  const maxOut = Math.max(0, ...[...outDeg.values()].map((s) => s.size));
-  if (maxOut >= 4) patterns.push({ name: "Fan-out", score: Math.min(30, maxOut * 4), detail: `One address sent the same asset to ${maxOut} recipients` });
-  const maxIn = Math.max(0, ...[...inDeg.values()].map((s) => s.size));
-  if (maxIn >= 4) patterns.push({ name: "Fan-in", score: Math.min(25, maxIn * 3), detail: `One address received the same asset from ${maxIn} senders` });
-  const mixerHits = [...nodes.values()].filter((n) => n.tags.length);
-  if (mixerHits.length) patterns.push({ name: "Mixer exposure", score: 45, detail: mixerHits.map((n) => n.tags[0]).join(", ") });
-  const eth = edges.filter((edge) => edge.asset === "ETH");
-  const round = eth.filter((edge) => !edge.amount.includes(".")).length;
-  if (round >= 3 && round / eth.length > 0.3) patterns.push({ name: "Round ETH amounts", score: 12, detail: `${round} of ${eth.length} ETH transfers used whole amounts` });
-  const maxDepth = Math.max(0, ...[...nodes.values()].map((n) => n.depth));
-  const peel = edges.filter((edge) => edge.from !== edge.to && outgoing.get(`${edge.asset}:${edge.to}`)?.some((later) =>
-    later.value < edge.value && later.value > edge.value * 0.7 && (later.blockNumber > edge.blockNumber ||
-      (later.blockNumber === edge.blockNumber && later.transactionIndex > edge.transactionIndex)))).length;
-  if (peel >= 2) patterns.push({ name: "Possible peeling pattern", score: 18, detail: `${peel} incoming transfers were followed by a slightly smaller outgoing transfer of the same asset` });
-  if (maxDepth >= 2 && edges.length >= 6) patterns.push({ name: "Multi-hop activity", score: 10, detail: `The sampled trace reached hop ${maxDepth}` });
-  const rapid = Math.max(0, ...[...activity.values()].map((txs) => {
-    const times = [...txs.values()].sort((a, b) => a - b);
-    return times.slice(1).filter((time, i) => time - times[i]! < 120).length;
-  }));
-  if (rapid >= 3) patterns.push({ name: "Rapid movement", score: 10, detail: `One sender had ${rapid} gaps under two minutes between transactions of the same asset` });
-  const score = clamp(5 + patterns.reduce((s, p) => s + p.score, 0));
-  return { root, score, level: levelOf(score), patterns: patterns.sort((a, b) => b.score - a.score), nodes: [...nodes.values()], edges };
-}
-
-export async function amlScore(root: string, edges: FlowEdge[], depthOf: Map<string, number>): Promise<AmlReport> {
-  const base = heuristicAml(root, edges, depthOf);
-  const heuristic = { ...base, source: "heuristic", patternSource: "heuristic" } as const;
-  if (edges.some((edge) => edge.asset !== "ETH")) {
-    return process.env["MODEL_API_URL"] ? { ...heuristic, note: "Token traces use the built-in indicators. The connected scorer accepts native ETH transfers." } : heuristic;
-  }
+async function requestBybit<T>(path: string, data: object, schema: ZodType<T>, timeout: number) {
+  const base = (process.env["BYBIT_API_URL"] || "http://127.0.0.1:8765").replace(/\/+$/, "");
+  const credential = process.env["BYBIT_API_KEY"];
   try {
-    const out = await callModel<{ score?: unknown; patterns?: unknown }>("/score/aml", {
-      root,
-      edges: edges.map(({ from, to, value, hash, timeStamp }) => ({ from, to, value, hash, timeStamp })),
-    }, AbortSignal.timeout(8000));
-    if (out) {
-      if (typeof out.score !== "number" || !Number.isFinite(out.score) || out.score < 0 || out.score > 100) throw new Error("Invalid AML model score");
-      const score = clamp(out.score);
-      const patterns = Array.isArray(out.patterns) && out.patterns.every((pattern): pattern is AmlPattern =>
-        pattern && typeof pattern.name === "string" && typeof pattern.detail === "string" &&
-        typeof pattern.score === "number" && Number.isFinite(pattern.score) && pattern.score >= 0) ? out.patterns as AmlPattern[] : null;
-      return { ...base, source: "model", patternSource: patterns ? "model" : "heuristic", score, level: levelOf(score), patterns: patterns ?? base.patterns };
+    const response = await fetch(`${base}/score/aml${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(credential ? { authorization: `Bearer ${credential}` } : {}) },
+      body: JSON.stringify(data),
+      signal: AbortSignal.timeout(timeout),
+    });
+    const body = await response.json();
+    if (response.status === 404 && body?.detail?.code === "outside_coverage") {
+      return { error: "No eligible transfer was found in the configured Bybit test data.", result: null };
     }
+    if (response.status === 503 && body?.detail?.code === "gemini_unconfigured") {
+      return { error: "Configure GEMINI_API_KEY and GEMINI_MODEL on the Bybit service to generate reports.", result: null };
+    }
+    if (response.status === 502 && body?.detail?.code === "gemini_unavailable") {
+      return { error: "Gemini could not generate the report. The model result and evidence are still available.", result: null };
+    }
+    if (response.status === 401) {
+      return { error: "The Bybit service rejected its API credentials.", result: null };
+    }
+    if (!response.ok) throw new Error(`Bybit HTTP ${response.status}`);
+    return { error: null, result: schema.parse(body) };
   } catch {
-    return { ...heuristic, note: "Model service unavailable or returned an invalid result. Rule-based indicators are shown." };
+    return { error: "The Bybit service is unavailable. Check that the Python API is running and its model artifacts can be read.", result: null };
   }
-  return heuristic;
 }
+
+export const scoreBybit = (data: { query: string }) => requestBybit("", data, bybitScore, 90_000);
+export const getBybitEvidence = (data: BybitTransferQuery) => requestBybit("/evidence", data, bybitEvidence, 90_000);
+export const getBybitReport = (data: BybitTransferQuery) => requestBybit("/report", data, bybitReport, 280_000);
