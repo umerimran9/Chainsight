@@ -49,8 +49,9 @@ The results workspace includes:
 
 ### 2.2 Smart-contract vulnerability detection
 
-The contract module accepts Solidity source code. It can load a built-in sample
-contract to demonstrate the scanner, or the analyst can paste their own code.
+The contract module accepts uploaded `.sol` files or pasted Solidity source
+from the retained DIVE dataset. The adapter verifies the source against the
+frozen file hashes and uses an original numeric filename to resolve duplicates.
 
 The scanner evaluates eight vulnerability classes:
 
@@ -63,24 +64,11 @@ The scanner evaluates eight vulnerability classes:
 7. Front Running
 8. Time Manipulation
 
-The report contains:
-
-- Overall contract risk from 0 to 99.
-- Per-label probability and severity.
-- Line-level findings with source snippets and reasons.
-- Remediation recommendations.
-- Source metrics: line count, function count, external calls, payable
-  occurrences, modifier count, and Solidity pragma.
-- Radar chart of the vulnerability profile.
-- Horizontal probability chart.
-- Severity breakdown.
-- Configurable finding threshold.
-- Expandable finding sections.
-- Source heatmap showing affected lines.
-- Remediation checklist.
-- JSON export of the complete report.
-- CSV export of findings.
-- Copy-to-clipboard summary for tickets or handoffs.
+The report contains the verified contract ID, dataset split, and eight model
+predictions. Each label shows TF-IDF, LightGBM, and hybrid scores alongside its
+frozen decision threshold and verdict. The page charts the hybrid scores and
+thresholds, shows the submitted source, and supports JSON and CSV exports and
+a copyable summary.
 
 ### 2.3 Anti-money-laundering analysis
 
@@ -106,7 +94,7 @@ routes:
 | --- | --- | --- |
 | `/` | Overview | Explains the three modules and links to each workflow. |
 | `/transactions` | Suspicious Transactions | Fetches, imports, manually enters, scores, explains, filters, and exports transactions. |
-| `/contracts` | Contract Vulnerabilities | Scans Solidity code and presents vulnerability findings and remediation actions. |
+| `/contracts` | Contract Vulnerabilities | Scores verified DIVE Solidity with the frozen hybrid. |
 | `/aml` | Anti-Money Laundering | Traces Ethereum value flows and visualizes suspicious patterns. |
 
 Each page defines its own title, description, and Open Graph metadata through
@@ -159,7 +147,7 @@ validate input with Zod before calling external services or scoring logic:
 | --- | --- | --- |
 | `scoreAddress` | Ethereum address and limit from 5 to 200 | Fetches address transactions from Etherscan and scores them. |
 | `scoreTransactions` | Up to 5,000 transaction objects | Scores imported or manually supplied transactions. |
-| `scanContractCode` | Solidity source from 10 to 200,000 characters | Produces a contract vulnerability report. |
+| `scanContractCode` | Solidity source up to 200,000 characters and an optional filename | Returns frozen hybrid predictions for a matched DIVE contract. |
 | `scoreAml` | Ethereum transaction hash | Runs the Bybit classifier. |
 | `getAmlEvidence` | Transaction hash, dataset day, transfer ID | Retrieves the selected transfer's prepared evidence. |
 | `generateAmlReport` | Transaction hash, dataset day, transfer ID | Requests the Bybit Gemini report. |
@@ -189,8 +177,8 @@ The server spaces Etherscan requests by 400 ms per process and applies a timeout
 ### 4.4 Scoring service abstraction
 
 All scoring passes through
-[`src/lib/models.server.ts`](../src/lib/models.server.ts). Transaction and
-contract scoring support two sources:
+[`src/lib/models.server.ts`](../src/lib/models.server.ts). Transaction scoring
+supports two sources:
 
 - **Model mode:** calls an analyst-owned model service.
 - **Heuristic mode:** uses the built-in transparent rules when the model URL is
@@ -199,8 +187,9 @@ contract scoring support two sources:
 The frontend receives the same response shapes in both modes. The UI displays
 the source and an explanatory fallback note when applicable.
 
-AML calls the separate Bybit Python service. A missing model, unavailable
-service, or uncovered transaction produces a message without a score.
+Contract scanning and AML call their own DIVE and Bybit Python services. An
+unavailable service or an input outside its dataset produces a coverage or
+availability message.
 
 ## 5. Scoring and detection logic
 
@@ -228,27 +217,12 @@ The final score is clamped to 0-99. Risk levels are assigned as follows:
 
 The heuristic is an investigative aid, not a financial-crime determination.
 
-### 5.2 Contract heuristic scanning
+### 5.2 DIVE hybrid scoring
 
-Contract scanning applies regular-expression rules line by line. Comments
-beginning with `//` are skipped for rule matching. Findings are capped at 25
-per vulnerability label.
-
-The scanner reduces selected probabilities when common mitigations are
-present, such as `SafeMath`, `nonReentrant`, or ownership/access-control
-patterns. It also calculates an overall score from the three highest
-probabilities, weighted 60%, 25%, and 15%.
-
-Severity is derived from probability:
-
-- `none`: below 0.10.
-- `low`: 0.10 through 0.34.
-- `medium`: 0.35 through 0.59.
-- `high`: 0.60 through 0.79.
-- `critical`: 0.80 and above.
-
-This is static pattern detection. It is not a replacement for a complete
-manual audit, symbolic execution, fuzzing, or formal verification.
+The DIVE service loads the original scanner and verifies the frozen artifact
+checksums. It uses prepared PRE features for the identified contract. The
+scanner combines TF-IDF Logistic Regression and LightGBM PRE with the frozen
+40/60 weights and applies the saved threshold for each label.
 
 ### 5.3 Bybit AML scoring
 
@@ -283,11 +257,9 @@ Core TypeScript types are defined in
 
 ### Contract report
 
-`ContractReport` contains the scoring source, optional fallback note, overall
-score, eight `VulnResult` values, and source metrics.
-
-Each vulnerability result contains a label, probability, severity, findings,
-and recommendation.
+`DiveReport` contains the match metadata, model identifier, and eight
+predictions. Each prediction includes both component scores, the hybrid score,
+the threshold, and the detection decision.
 
 ### AML report
 
@@ -346,8 +318,8 @@ success-shaped results:
 - Zod rejects invalid server-function input.
 - Page actions show failures through toast notifications.
 - Etherscan failures are logged on the server and returned to the user.
-- Transaction and contract model-service failures use their rules and add a
-  source note.
+- Transaction model-service failures use the transaction rules and add a source
+  note. The DIVE page reports coverage or service errors alongside the form.
 - Empty results receive an explicit message.
 - AML reports uncovered queries and unavailable services, while evidence coverage
   and Gemini errors appear alongside the selected transfer.
@@ -363,18 +335,16 @@ The following server-side environment variables are supported:
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `ETHERSCAN_API_KEY` | Required for live blockchain queries | Authenticates Etherscan V2 requests. |
-| `MODEL_API_URL` | Optional | Base URL for transaction and contract scoring. |
-| `MODEL_API_KEY` | Optional | Bearer token sent to the transaction and contract model service. |
+| `MODEL_API_URL` | Optional | Base URL for transaction scoring. |
+| `MODEL_API_KEY` | Optional | Bearer token sent to the transaction model service. |
+| `DIVE_API_URL` | Optional | DIVE service URL. Defaults to `http://127.0.0.1:8766`. |
+| `DIVE_API_KEY` | Optional for local use | Shared bearer token for the DIVE service. |
 | `BYBIT_API_URL` | Optional | Bybit service URL. Defaults to `http://127.0.0.1:8765`. |
 | `BYBIT_API_KEY` | Optional for local use | Shared bearer token for the Bybit service. |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | For Gemini reporting | Python service credentials and enabled model ID. |
 
-The transaction and contract model service exposes:
-
-```text
-POST /score/transactions
-POST /score/contract
-```
+The transaction model service exposes `POST /score/transactions`. The DIVE
+service exposes `POST /score/contract`.
 
 The Bybit service exposes:
 
@@ -416,8 +386,8 @@ The current tests cover:
 - Route matching for the overview page.
 - Mixer interaction risk scoring.
 - Low-risk scoring for a plain transfer.
-- Presence of all eight contract vulnerability labels.
-- Detection of `tx.origin` access-control risk.
+- DIVE source preservation, label mapping, validation of all eight predictions,
+  threshold consistency, and coverage errors.
 - Bybit request validation, multi-transfer predictions, uncovered queries,
   unavailable service handling, and separate report errors.
 
@@ -438,8 +408,8 @@ service access.
 - Mixer identification is based on a static address map and can become stale.
 - Heuristic scores indicate signals, not proof of criminal activity or code
   exploitability.
-- Solidity scanning is regex-based and may produce false positives and false
-  negatives.
+- DIVE scores the retained contracts whose sources match the frozen manifests.
+  Its scores estimate dataset labels and require analyst review.
 - Model-service output is trusted for score values after basic numeric
   normalization; the connected service should validate its own response.
 - Browser exports are generated locally and are not stored by the server.
@@ -454,8 +424,8 @@ service access.
 4. Use **Anti-Money Laundering** on a covered transaction hash and inspect
    the model prediction and its transfer evidence.
 5. Request a Gemini report and open its evidence citations before using the findings.
-6. If a contract is involved, open **Contract Vulnerabilities**, paste its
-   verified Solidity source, and review line-level findings.
+6. If a contract is in DIVE, open **Contract Vulnerabilities**, submit the
+   original Solidity source, and review the model scores and saved thresholds.
 7. Export transaction, flow, or contract results for case management.
 8. Treat results as triage evidence and conduct manual verification before
    making compliance, legal, or security decisions.

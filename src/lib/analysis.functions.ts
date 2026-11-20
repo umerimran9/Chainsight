@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { bybitQuery, bybitTransferQuery } from "./bybit";
+import { diveQuery } from "./dive";
 import { getAddressTxs } from "./etherscan.server";
 import { getBybitEvidence, getBybitReport, scanContract, scoreBybit, scoreTxs } from "./models.server";
 import type { Tx } from "./types";
@@ -28,8 +29,8 @@ export const scoreTransactions = createServerFn({ method: "POST" })
   .handler(async ({ data }) => scoreTxs(data.transactions as Tx[]));
 
 export const scanContractCode = createServerFn({ method: "POST" })
-  .inputValidator((d) => z.object({ code: z.string().min(10).max(200000) }).parse(d))
-  .handler(async ({ data }) => scanContract(data.code));
+  .validator((input) => diveQuery.parse(input))
+  .handler(({ data }) => scanContract(data));
 
 export const scoreAml = createServerFn({ method: "POST" })
   .validator((input) => bybitQuery.parse(input))

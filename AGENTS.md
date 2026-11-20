@@ -30,5 +30,5 @@ use the editor.
 <!-- LOVABLE:END -->
 
 ## Project rules
-- All scoring goes through `src/lib/models.server.ts`. Transaction and contract scoring can call `MODEL_API_URL` and use their built-in rules. AML uses the Bybit engine at `BYBIT_API_URL` and returns coverage or availability errors when inference cannot run.
+- All scoring goes through `src/lib/models.server.ts`. Transaction scoring can call `MODEL_API_URL` and uses its built-in rules as a fallback. The contract scanner uses the frozen hybrid at `DIVE_API_URL`. AML uses the Bybit engine at `BYBIT_API_URL`.
 - Etherscan access lives only in `src/lib/etherscan.server.ts` (V2 API, chain 1) with a small delay between calls to respect rate limits.

@@ -17,34 +17,6 @@ export type ScoreSource = "model" | "heuristic";
 
 export type ScoreResponse = { results: ScoredTx[]; source: ScoreSource; note?: string };
 
-export const VULN_LABELS = [
-  "Reentrancy",
-  "Access Control",
-  "Arithmetic",
-  "Unchecked Return Values",
-  "Denial of Service",
-  "Bad Randomness",
-  "Front Running",
-  "Time Manipulation",
-] as const;
-export type VulnLabel = (typeof VULN_LABELS)[number];
-
-export type Finding = { line: number; snippet: string; reason: string };
-export type VulnResult = {
-  label: VulnLabel;
-  probability: number; // 0-1
-  severity: "none" | "low" | "medium" | "high" | "critical";
-  findings: Finding[];
-  recommendation: string;
-};
-export type ContractReport = {
-  source: ScoreSource;
-  note?: string;
-  overall: number; // 0-100
-  results: VulnResult[];
-  metrics: { lines: number; functions: number; externalCalls: number; payable: number; modifiers: number; pragma: string };
-};
-
 export function levelOf(score: number): RiskLevel {
   return score >= 65 ? "high" : score >= 35 ? "medium" : "low";
 }

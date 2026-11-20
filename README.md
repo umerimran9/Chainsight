@@ -56,6 +56,26 @@ set `GEMINI_API_KEY` and `GEMINI_MODEL` in the Python server environment or pass
 loads the `.env` next to the Bybit data directory. Trained weights, data, keys,
 and generated reports stay in the separate Bybit workspace.
 
+### Run the DIVE contract scanner locally
+
+Keep the complete `ZENODO-FYP-SC` workspace next to `Chainsight`. The API checks
+the frozen registry and model artifacts when it starts. It resolves legacy
+registry paths against that workspace.
+
+```powershell
+py -m venv .venv-dive
+.\.venv-dive\Scripts\python.exe -m pip install -r requirements-dive-api.txt
+.\.venv-dive\Scripts\python.exe dive_api.py
+```
+
+Open `/contracts` in the WebApp and upload an original `.sol` file from the
+DIVE `DIVE_Final_Hybrid_Experiment/data/cleaned_sources` folder. For example,
+`7.sol` flags only Denial of Service. Retain numeric filenames so the scanner
+can distinguish records with identical source. The API listens at
+`http://127.0.0.1:8766`. Use `--workspace` if the data lives elsewhere and set
+`DIVE_API_URL` in the WebApp server environment if you use a different URL.
+Set the same `DIVE_API_KEY` in both processes when you enable bearer credentials.
+
 ## Built with
 
 - TanStack Start
