@@ -45,15 +45,6 @@ export type ContractReport = {
   metrics: { lines: number; functions: number; externalCalls: number; payable: number; modifiers: number; pragma: string };
 };
 
-export type FlowNode = { id: string; depth: number; inValue: number; outValue: number };
-export type FlowEdge = {
-  id: string;
-  from: string;
-  to: string;
-  value: number;
-  amount: string;
-};
-
 export function levelOf(score: number): RiskLevel {
   return score >= 65 ? "high" : score >= 35 ? "medium" : "low";
 }

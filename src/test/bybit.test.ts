@@ -52,7 +52,14 @@ describe("Bybit AML bridge", () => {
   });
 
   it("requests the selected transfer's evidence and surfaces Gemini errors separately", async () => {
-    const evidence = { rows: [], missing_context: 2, truncated: false, limitations: [] };
+    const evidence = {
+      rows: [], missing_context: 2, truncated: false, limitations: [],
+      flows: [{
+        asset: "ETH [eth]", mode: "shared_addresses",
+        nodes: [{ name: "Sender", label: "Sender", color: "#64748b" }, { name: "Recipient", label: "Recipient", color: "#d97706" }],
+        links: [{ source: 0, target: 1, value: 3.16, id: "tx_439241", amount: "3.16", color: "rgba(220,38,38,0.8)" }],
+      }],
+    };
     vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
       expect(JSON.parse(String(options.body))).toEqual(transfer);
       if (url.endsWith("/evidence")) return Response.json(evidence);

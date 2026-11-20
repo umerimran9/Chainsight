@@ -87,9 +87,10 @@ The report contains:
 The AML module accepts a full Ethereum transaction hash or a numeric Bybit
 transfer ID. It runs the Bybit classifier for every eligible matching transfer
 and displays the verdict, score, and dataset day. An unmatched query returns a
-coverage message. An analyst can inspect the asset-specific evidence graph,
-read and export transfer records, and request a Gemini report with linked
-evidence citations when configured.
+coverage message. The page opens evidence for the first flagged transfer, or
+the first match when none are flagged. Analysts can switch transfers, inspect
+an asset-specific Sankey diagram, export transfer records, and request a Gemini
+report with linked evidence citations when configured.
 
 ## 3. Application navigation and pages
 
@@ -288,7 +289,7 @@ and recommendation.
 ### AML report
 
 `BybitScore` contains predictions per transfer and Gemini availability.
-`BybitEvidence` contains transfer records and coverage details.
+`BybitEvidence` contains transfer records, per-asset Sankey data, and coverage details.
 `BybitReport` contains the Gemini analysis, evidence citations, and model ID.
 
 ## 7. CSV behavior
@@ -330,7 +331,7 @@ Key design characteristics:
 
 Charts use Recharts and follow the semantic risk color tokens. The AML flow
 graph is a custom SVG visualization implemented in
-[`src/components/app/FlowGraph.tsx`](../src/components/app/FlowGraph.tsx).
+[`src/components/app/BybitSankey.tsx`](../src/components/app/BybitSankey.tsx).
 Nodes are arranged by depth, edge width represents ETH value, and selecting a
 node focuses related connections.
 
@@ -473,7 +474,7 @@ service access.
 - [`src/lib/types.ts`](../src/lib/types.ts): shared data types and thresholds.
 - [`src/components/app/AppShell.tsx`](../src/components/app/AppShell.tsx):
   navigation and layout.
-- [`src/components/app/FlowGraph.tsx`](../src/components/app/FlowGraph.tsx):
-  AML graph visualization.
+- [`src/components/app/BybitSankey.tsx`](../src/components/app/BybitSankey.tsx):
+  AML fund-flow visualization.
 - [`src/components/app/ui-bits.tsx`](../src/components/app/ui-bits.tsx):
   shared dashboard components.

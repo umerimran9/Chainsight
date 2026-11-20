@@ -3,14 +3,14 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Download, Loader2 } from "lucide-react";
-import { FlowGraph } from "@/components/app/FlowGraph";
+import { BybitSankey } from "@/components/app/BybitSankey";
 import { downloadFile, PageHeader, Panel, RiskBadge } from "@/components/app/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { generateAmlReport, getAmlEvidence, scoreAml } from "@/lib/analysis.functions";
 import { bybitQuery, type BybitEvidence, type BybitReport, type BybitScore, type BybitTransferQuery } from "@/lib/bybit";
 import { toCsv } from "@/lib/csv";
-import { shortAddr, type FlowEdge, type FlowNode } from "@/lib/types";
+import { shortAddr } from "@/lib/types";
 
 export const Route = createFileRoute("/aml")({
   head: () => ({ meta: [
@@ -65,7 +65,10 @@ function AmlPage() {
 }
 
 function Predictions({ query, predictions, gemini_available }: BybitScore & { query: string }) {
-  const [selected, setSelected] = useState<BybitTransferQuery | null>(null);
+  const [selected, setSelected] = useState<BybitTransferQuery>(() => {
+    const first = predictions.find((row) => row.pred_label === 1) ?? predictions[0];
+    return { query, day: first.day, edge_id: first.edge_id };
+  });
   return <>
     <Panel className="mb-6" title="GraphSAGE + Llama classifier predictions">
       <div className="overflow-auto">
@@ -75,13 +78,13 @@ function Predictions({ query, predictions, gemini_available }: BybitScore & { qu
             <td className="py-2 font-mono">{row.edge_id}</td><td className="capitalize">{row.day}</td><td>{row.transaction_type.replaceAll("_", " ")}</td>
             <td><RiskBadge level={row.pred_label ? "high" : "none"}>{row.pred_label ? "Flagged for review" : "Not flagged"}</RiskBadge></td>
             <td className="font-mono">{(100 * row.prob_1).toPrecision(5)}%</td>
-            <td className="text-right"><Button size="sm" variant="outline" onClick={() => setSelected({ query, day: row.day, edge_id: row.edge_id })}>Inspect</Button></td>
+            <td className="text-right"><Button size="sm" variant="outline" aria-pressed={selected.day === row.day && selected.edge_id === row.edge_id} onClick={() => setSelected({ query, day: row.day, edge_id: row.edge_id })}>Inspect</Button></td>
           </tr>)}</tbody>
         </table>
       </div>
       <p className="mt-3 text-xs text-muted-foreground">Scores are the classifier’s flagged-class output. Review the supporting evidence before drawing conclusions.</p>
     </Panel>
-    {selected && <Investigation key={`${selected.day}:${selected.edge_id}`} transfer={selected} canReport={gemini_available} />}
+    <Investigation key={`${selected.day}:${selected.edge_id}`} transfer={selected} canReport={gemini_available} />
   </>;
 }
 
@@ -117,7 +120,7 @@ function Investigation({ transfer, canReport }: { transfer: BybitTransferQuery; 
     <Panel className="mb-6" title={`Transfer ${transfer.edge_id}`}>
       <div className="flex flex-wrap gap-3">
         {evidenceError && <Button variant="outline" onClick={() => investigation.refetch()} disabled={investigation.isFetching}>Retry evidence lookup</Button>}
-        {evidence && <Button onClick={generateReport} disabled={pending || !canReport}>Generate Gemini report</Button>}
+        {canReport && <Button onClick={generateReport} disabled={pending || !evidence}>Generate Gemini report</Button>}
       </div>
       {(pending || investigation.isFetching) && <p className="mt-2 text-sm text-muted-foreground" role="status">{pending ? "Generating report…" : "Loading evidence…"}</p>}
       {evidence && !canReport && <p className="mt-2 text-xs text-muted-foreground">Gemini reporting becomes available when a key and model are configured on the Bybit service.</p>}
@@ -156,35 +159,24 @@ function downloadEvidence(rows: BybitEvidence["rows"]) {
 }
 
 function EvidencePanel({ evidence }: { evidence: BybitEvidence }) {
-  const assets = [...new Set(evidence.rows.map((row) => row.asset))];
-  const [asset, setAsset] = useState(assets[0] ?? "");
-  const [selected, setSelected] = useState<string | null>(null);
-  const root = evidence.rows.find((row) => row.relations.includes("seed"))?.from ?? "";
-  const nodes = new Map<string, FlowNode>();
-  const edges: FlowEdge[] = [];
-  function node(id: string, depth: number) {
-    if (!nodes.has(id)) nodes.set(id, { id, depth: id === root ? 0 : depth, inValue: 0, outValue: 0 });
-    return nodes.get(id)!;
-  }
-  for (const row of evidence.rows) {
-    const value = Number(row.amount);
-    if (row.asset !== asset || !row.from || !row.to || !Number.isFinite(value) || value <= 0) continue;
-    const depth = row.relations.includes("upstream") ? -row.depth : row.depth;
-    node(row.from, depth).outValue += value;
-    node(row.to, depth + 1).inValue += value;
-    edges.push({ id: row.id, from: row.from, to: row.to, value, amount: row.amount });
-  }
+  const seedAsset = evidence.rows.find((row) => row.relations.includes("seed"))?.asset;
+  const [asset, setAsset] = useState(seedAsset ?? "");
+  const flow = evidence.flows.find((candidate) => candidate.asset === asset) ?? evidence.flows[0];
   return <Panel className="mb-6" title="Bybit transfer evidence" action={
     <Button size="sm" variant="outline" onClick={() => downloadEvidence(evidence.rows)}><Download />Export CSV</Button>
   }>
     <p className="mb-3 text-sm text-muted-foreground">{evidence.rows.length} transfer records · {evidence.missing_context} missing context files{evidence.truncated ? " · Evidence was truncated" : ""}</p>
-    <label className="mb-3 flex items-center gap-2 text-sm">Graph asset
-      <select className="rounded border border-border bg-background p-1" value={asset} onChange={(event) => { setAsset(event.target.value); setSelected(null); }}>
-        {assets.map((item) => <option key={item}>{item}</option>)}
-      </select>
-    </label>
-    {edges.length > 0 && <FlowGraph nodes={[...nodes.values()]} edges={edges} symbol={asset} root={root} selected={selected} onSelect={(id) => setSelected(selected === id ? null : id)} />}
-    {selected && <p className="mt-2 break-all font-mono text-xs">{selected}</p>}
+    <h3 className="mb-2 font-medium">Fund-flow Sankey diagram</h3>
+    {flow ? <>
+      <label className="mb-3 flex flex-wrap items-center gap-2 text-sm">Asset
+        <select className="max-w-full rounded border border-border bg-background p-1" value={flow.asset} onChange={(event) => setAsset(event.target.value)}>
+          {evidence.flows.map((candidate) => <option key={candidate.asset}>{candidate.asset}</option>)}
+        </select>
+      </label>
+      <BybitSankey key={flow.asset} flow={flow} />
+      <p className="mt-2 text-xs text-muted-foreground">Red shows the seed. Blue is upstream, green is downstream, and purple is parallel. Amber nodes have missing context.</p>
+      {flow.mode === "events_for_cycles" && <p className="mt-1 text-xs text-muted-foreground">Repeated addresses are shown as separate transfer events to display a cycle.</p>}
+    </> : <p className="text-sm text-muted-foreground">This evidence contains no positive transfer amounts to chart.</p>}
     <div className="my-4 overflow-auto"><table className="w-full text-left text-xs">
       <thead className="text-muted-foreground"><tr><th>Evidence</th><th>From</th><th>To</th><th>Amount</th><th>Asset</th><th>Relation</th></tr></thead>
       <tbody>{evidence.rows.map((row) => <tr key={row.id} id={row.id} className="border-t border-border target:bg-muted">

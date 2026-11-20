@@ -19,6 +19,15 @@ const prediction = z.object({
 });
 
 export const bybitScore = z.object({ predictions: z.array(prediction).nonempty(), gemini_available: z.boolean() });
+const sankeyFlow = z.object({
+  asset: z.string(),
+  mode: z.enum(["shared_addresses", "events_for_cycles"]),
+  nodes: z.array(z.object({ name: z.string(), label: z.string(), color: z.string() })),
+  links: z.array(z.object({
+    source: z.number().int().nonnegative(), target: z.number().int().nonnegative(),
+    value: z.number().finite().positive(), id: z.string(), amount: z.string(), color: z.string(),
+  })),
+});
 export const bybitEvidence = z.object({
   rows: z.array(z.object({
     id: z.string().regex(/^tx_\d+$/),
@@ -34,6 +43,7 @@ export const bybitEvidence = z.object({
   missing_context: z.number().int().nonnegative(),
   truncated: z.boolean(),
   limitations: z.array(z.string()),
+  flows: z.array(sankeyFlow),
 });
 
 const finding = z.object({ title: z.string(), description: z.string(), evidence_ids: z.array(z.string()) });
@@ -50,5 +60,6 @@ export const bybitReport = z.object({
 
 export type BybitScore = z.infer<typeof bybitScore>;
 export type BybitEvidence = z.infer<typeof bybitEvidence>;
+export type BybitSankeyFlow = z.infer<typeof sankeyFlow>;
 export type BybitReport = z.infer<typeof bybitReport>;
 export type BybitTransferQuery = z.infer<typeof bybitTransferQuery>;

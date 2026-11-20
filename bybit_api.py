@@ -1,9 +1,13 @@
 """Serve Chainsight's AML requests using the existing FlowShield Bybit workspace."""
 
 import argparse
+from collections import defaultdict
 from functools import lru_cache
 from hmac import compare_digest
+from html import unescape
+import json
 import logging
+from math import isfinite
 import os
 from pathlib import Path
 import sys
@@ -37,8 +41,35 @@ class TransferQuery(Query):
     edge_id: str = Field(pattern=r"^[0-9]{1,15}$")
 
 
+def sankey_data(evidence, asset_key, connected_sankey):
+    groups = defaultdict(list)
+    for row in evidence["transactions"]:
+        try:
+            amount = float(row.get("value", "nan"))
+        except ValueError:
+            continue
+        if isfinite(amount) and amount > 0 and row.get("from") and row.get("to"):
+            groups[asset_key(row)].append((row, amount))
+
+    flows = []
+    for asset, links in sorted(groups.items()):
+        figure = connected_sankey(links, asset, evidence)
+        trace = figure.data[0]
+        flows.append({
+            "asset": asset,
+            "mode": figure.layout.meta["flow_mode"],
+            "nodes": [{"label": unescape(label), "name": unescape(name), "color": color}
+                      for label, name, color in zip(trace.node.label, trace.node.customdata, trace.node.color, strict=True)],
+            "links": [{"source": source, "target": target, "value": value, "color": color,
+                       "id": row["evidence_id"], "amount": row["value"]}
+                      for source, target, value, color, (row, _) in zip(
+                          trace.link.source, trace.link.target, trace.link.value, trace.link.color, links, strict=True)],
+        })
+    return flows
+
+
 def create_app(engine, days, report_root, gemini_model=None, api_key=None):
-    from investigation_reports import asset_key, collect_evidence, report_analysis, semantic_lookup
+    from investigation_reports import asset_key, collect_evidence, connected_sankey, report_analysis, semantic_lookup
 
     app = FastAPI(title="Chainsight Bybit inference", docs_url=None, redoc_url=None, openapi_url=None)
     inference_lock = Lock()
@@ -95,6 +126,7 @@ def create_app(engine, days, report_root, gemini_model=None, api_key=None):
             "missing_context": len(result["coverage"]["missing_files"]),
             "truncated": bool(result["coverage"]["truncated"] or result["coverage"]["narrative_truncated"]),
             "limitations": result["limitations"],
+            "flows": sankey_data(result, asset_key, connected_sankey),
         }
 
     @app.post("/score/aml/report", dependencies=[Depends(authorize)])
@@ -106,7 +138,9 @@ def create_app(engine, days, report_root, gemini_model=None, api_key=None):
         try:
             with gemini_lock:
                 directory.mkdir(parents=True, exist_ok=True)
-                analysis, provenance = report_analysis(result, directory, "gemini", gemini_model)
+                # Semantic enrichment may insert keys in a different order after a restart.
+                stable_evidence = json.loads(json.dumps(result, sort_keys=True, allow_nan=False))
+                analysis, provenance = report_analysis(stable_evidence, directory, "gemini", gemini_model)
         except Exception as error:
             LOGGER.warning("Gemini report failed: %s", type(error).__name__)
             raise HTTPException(502, {"code": "gemini_unavailable"}) from None
