@@ -116,17 +116,24 @@ def create_app(engine, days, report_root, gemini_model=None, api_key=None):
     @app.post("/score/aml/evidence", dependencies=[Depends(authorize)])
     def evidence(request: TransferQuery):
         result = evidence_for(request.query, request.day, request.edge_id)
+        rows = result["transactions"]
+        focused_rows = [row for row in rows if {"seed", "upstream", "downstream"}.intersection(row["relations"])]
+        focused_flows = None
+        if len(focused_rows) < len(rows):
+            focused_evidence = {**result, "transactions": focused_rows}
+            focused_flows = sankey_data(focused_evidence, asset_key, connected_sankey) or None
         return {
             "rows": [{
                 "id": row["evidence_id"], "hash": row["hash"],
                 "from": row.get("from", ""), "to": row.get("to", ""),
                 "amount": row.get("value", ""), "asset": asset_key(row), "timestamp": float(row["timeStamp"]),
                 "relations": row["relations"], "depth": row["depth"],
-            } for row in result["transactions"]],
+            } for row in rows],
             "missing_context": len(result["coverage"]["missing_files"]),
             "truncated": bool(result["coverage"]["truncated"] or result["coverage"]["narrative_truncated"]),
             "limitations": result["limitations"],
             "flows": sankey_data(result, asset_key, connected_sankey),
+            "focused_flows": focused_flows,
         }
 
     @app.post("/score/aml/report", dependencies=[Depends(authorize)])

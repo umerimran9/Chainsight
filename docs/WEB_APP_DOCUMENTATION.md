@@ -90,7 +90,10 @@ score, and dataset day. An unmatched query returns a
 coverage message. The page opens evidence for the first flagged transfer, or
 the first match when none are flagged. Analysts can switch transfers, inspect
 an asset-specific Sankey diagram, export transfer records, and request a Gemini
-report with linked evidence citations when configured.
+report with linked evidence citations when configured. The Sankey initially
+shows the seed and upstream and downstream records when parallel activity is
+available. The full evidence view includes parallel transfers. A view that
+contains a cycle displays each recorded transfer as a separate band.
 
 ## 3. Application navigation and pages
 

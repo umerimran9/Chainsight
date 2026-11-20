@@ -44,6 +44,7 @@ export const bybitEvidence = z.object({
   truncated: z.boolean(),
   limitations: z.array(z.string()),
   flows: z.array(sankeyFlow),
+  focused_flows: z.array(sankeyFlow).nullable(),
 });
 
 const finding = z.object({ title: z.string(), description: z.string(), evidence_ids: z.array(z.string()) });

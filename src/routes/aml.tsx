@@ -162,21 +162,33 @@ function downloadEvidence(rows: BybitEvidence["rows"]) {
 function EvidencePanel({ evidence }: { evidence: BybitEvidence }) {
   const seedAsset = evidence.rows.find((row) => row.relations.includes("seed"))?.asset;
   const [asset, setAsset] = useState(seedAsset ?? "");
-  const flow = evidence.flows.find((candidate) => candidate.asset === asset) ?? evidence.flows[0];
+  const [includeParallel, setIncludeParallel] = useState(false);
+  const flows = includeParallel ? evidence.flows : evidence.focused_flows ?? evidence.flows;
+  const flow = flows.find((candidate) => candidate.asset === asset) ?? flows[0];
+  const allBands = evidence.flows.find((candidate) => candidate.asset === flow?.asset)?.links.length;
   return <Panel className="mb-6" title="Bybit transfer evidence" action={
     <Button size="sm" variant="outline" onClick={() => downloadEvidence(evidence.rows)}><Download />Export CSV</Button>
   }>
     <p className="mb-3 text-sm text-muted-foreground">{evidence.rows.length} transfer records · {evidence.missing_context} missing context files{evidence.truncated ? " · Evidence was truncated" : ""}</p>
     <h3 className="mb-2 font-medium">Fund-flow Sankey diagram</h3>
     {flow ? <>
-      <label className="mb-3 flex flex-wrap items-center gap-2 text-sm">Asset
-        <select className="max-w-full rounded border border-border bg-background p-1" value={flow.asset} onChange={(event) => setAsset(event.target.value)}>
-          {evidence.flows.map((candidate) => <option key={candidate.asset}>{candidate.asset}</option>)}
-        </select>
-      </label>
-      <BybitSankey key={flow.asset} flow={flow} />
+      <div className="mb-3 flex flex-wrap gap-3">
+        {evidence.focused_flows && <label className="flex flex-wrap items-center gap-2 text-sm">View
+          <select className="max-w-full rounded border border-border bg-background p-1" value={includeParallel ? "all" : "seed"} onChange={(event) => setIncludeParallel(event.target.value === "all")}>
+            <option value="seed">Seed, upstream, and downstream</option>
+            <option value="all">All evidence, including parallel transfers</option>
+          </select>
+        </label>}
+        <label className="flex flex-wrap items-center gap-2 text-sm">Asset
+          <select className="max-w-full rounded border border-border bg-background p-1" value={flow.asset} onChange={(event) => setAsset(event.target.value)}>
+            {flows.map((candidate) => <option key={candidate.asset}>{candidate.asset}</option>)}
+          </select>
+        </label>
+      </div>
+      {allBands && flow.links.length < allBands && <p className="mb-2 text-xs text-muted-foreground">Showing {flow.links.length} of {allBands} transfers for this asset. All collected records appear in the evidence table.</p>}
+      <BybitSankey key={`${flow.asset}:${includeParallel}`} flow={flow} />
       <p className="mt-2 text-xs text-muted-foreground">Red shows the seed. Blue is upstream, green is downstream, and purple is parallel. Amber nodes have missing context.</p>
-      {flow.mode === "events_for_cycles" && <p className="mt-1 text-xs text-muted-foreground">Repeated addresses are shown as separate transfer events to display a cycle.</p>}
+      {flow.mode === "events_for_cycles" && <p className="mt-1 text-xs text-muted-foreground">This view contains an address cycle. Each recorded transfer is displayed as its own band.</p>}
     </> : <p className="text-sm text-muted-foreground">This evidence contains no positive transfer amounts to chart.</p>}
     <div className="my-4 overflow-auto"><table className="w-full text-left text-xs">
       <thead className="text-muted-foreground"><tr><th>Evidence</th><th>From</th><th>To</th><th>Amount</th><th>Asset</th><th>Relation</th></tr></thead>

@@ -54,7 +54,7 @@ describe("Bybit AML bridge", () => {
 
   it("requests the selected transfer's evidence and surfaces Gemini errors separately", async () => {
     const evidence = {
-      rows: [], missing_context: 2, truncated: false, limitations: [],
+      rows: [], missing_context: 2, truncated: false, limitations: [], focused_flows: null,
       flows: [{
         asset: "ETH [eth]", mode: "shared_addresses",
         nodes: [{ name: "Sender", label: "Sender", color: "#64748b" }, { name: "Recipient", label: "Recipient", color: "#d97706" }],
