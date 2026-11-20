@@ -32,7 +32,7 @@ function AmlPage() {
     const parsed = bybitQuery.safeParse({ query });
     setResult(null);
     if (!parsed.success) {
-      setError("Enter a full Ethereum transaction hash or a Bybit transfer ID.");
+      setError(parsed.error.issues[0]!.message);
       return;
     }
     setError(null);
@@ -52,8 +52,9 @@ function AmlPage() {
     <div className="mx-auto max-w-7xl">
       <PageHeader eyebrow="Module 3" title="Bybit AML investigation" description="Run the trained Bybit classifier and inspect the transfer evidence behind your investigation." />
       <Panel className="mb-6">
+        <label htmlFor="aml-transaction-hash" className="mb-2 block text-sm font-medium">Ethereum transaction hash</label>
         <form className="flex flex-wrap gap-3" onSubmit={submit}>
-          <Input aria-label="Ethereum transaction hash or Bybit transfer ID" className="min-w-52 flex-1 font-mono" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Transaction hash or Bybit transfer ID" />
+          <Input id="aml-transaction-hash" className="min-w-52 flex-1 font-mono" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="0x…" autoComplete="off" autoCapitalize="off" spellCheck={false} />
           <Button type="submit" disabled={pending || !query.trim()}>{pending && <Loader2 className="animate-spin" />}{pending ? "Running classifier…" : "Analyze transaction"}</Button>
         </form>
         <p className="mt-2 text-xs text-muted-foreground">Coverage is limited to configured Bybit test transfers with prepared GraphSAGE and Llama features.</p>

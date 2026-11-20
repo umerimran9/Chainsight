@@ -36,9 +36,15 @@ py -m pip install -r requirements-bybit-api.txt -r ..\Bybit_EC\Flowshield_ICDM\F
 py bybit_api.py
 ```
 
-Start the WebApp with `npm run dev` and open `/aml`. Try transfer IDs `439241`
-(flagged) or `428893` (not flagged). The WebApp uses `http://127.0.0.1:8765` by
-default. Set `BYBIT_API_URL` in the WebApp server environment to override it.
+Start the WebApp with `npm run dev` and open `/aml`. Use the following known
+flagged Ethereum transaction hash to test the workflow.
+
+```text
+0xa015c51d030a29662479010a08ea93b0d287adde1131cd133424ee846a84919e
+```
+
+The WebApp uses `http://127.0.0.1:8765` by default. Set `BYBIT_API_URL` in the
+WebApp server environment to override it.
 Set the same `BYBIT_API_KEY` in both processes if you protect the service with a
 bearer credential.
 

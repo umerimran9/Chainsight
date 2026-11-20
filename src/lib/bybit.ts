@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const bybitQuery = z.object({
-  query: z.string().trim().toLowerCase().regex(/^(?:0x[\da-f]{64}|\d{1,15})$/, "Enter a full Ethereum transaction hash or a Bybit transfer ID."),
+  query: z.string().trim().toLowerCase().regex(/^0x[\da-f]{64}$/, "Enter an Ethereum transaction hash with 0x followed by 64 hex characters."),
 });
 
 const day = z.enum(["first", "second", "third"]);

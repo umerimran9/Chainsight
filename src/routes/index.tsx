@@ -17,7 +17,7 @@ export const Route = createFileRoute("/")({
 const MODULES = [
   { to: "/transactions", icon: Activity, title: "Suspicious Transactions", text: "Pull transactions from Etherscan, upload a CSV or enter them by hand. Each one gets a risk score and a breakdown of what drove it.", points: ["Etherscan address lookup", "CSV batch scoring", "Per-feature explanations"] },
   { to: "/contracts", icon: FileCode2, title: "Contract Vulnerabilities", text: "Paste Solidity code and scan it across eight vulnerability classes, with line-level findings and fixes.", points: ["8-label classification", "Radar and severity charts", "Exportable audit report"] },
-  { to: "/aml", icon: Network, title: "Anti-Money Laundering", text: "Score a transaction hash or transfer ID covered by the Bybit dataset. Inspect linked transfer evidence and generate a Gemini report.", points: ["Bybit GraphSAGE classifier", "Transfer evidence", "Gemini reports"] },
+  { to: "/aml", icon: Network, title: "Anti-Money Laundering", text: "Score an Ethereum transaction hash covered by the Bybit dataset. Inspect linked transfer evidence and generate a Gemini report.", points: ["Bybit GraphSAGE classifier", "Transfer evidence", "Gemini reports"] },
 ] as const;
 
 function Index() {

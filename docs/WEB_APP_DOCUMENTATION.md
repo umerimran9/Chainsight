@@ -84,9 +84,9 @@ The report contains:
 
 ### 2.3 Anti-money-laundering analysis
 
-The AML module accepts a full Ethereum transaction hash or a numeric Bybit
-transfer ID. It runs the Bybit classifier for every eligible matching transfer
-and displays the verdict, score, and dataset day. An unmatched query returns a
+The AML module accepts a full Ethereum transaction hash. It runs the Bybit
+classifier for every eligible matching transfer and displays the verdict,
+score, and dataset day. An unmatched query returns a
 coverage message. The page opens evidence for the first flagged transfer, or
 the first match when none are flagged. Analysts can switch transfers, inspect
 an asset-specific Sankey diagram, export transfer records, and request a Gemini
@@ -157,9 +157,9 @@ validate input with Zod before calling external services or scoring logic:
 | `scoreAddress` | Ethereum address and limit from 5 to 200 | Fetches address transactions from Etherscan and scores them. |
 | `scoreTransactions` | Up to 5,000 transaction objects | Scores imported or manually supplied transactions. |
 | `scanContractCode` | Solidity source from 10 to 200,000 characters | Produces a contract vulnerability report. |
-| `scoreAml` | Ethereum transaction hash or Bybit transfer ID | Runs the Bybit classifier. |
-| `getAmlEvidence` | Query, dataset day, transfer ID | Retrieves the selected transfer's prepared evidence. |
-| `generateAmlReport` | Query, dataset day, transfer ID | Requests the Bybit Gemini report. |
+| `scoreAml` | Ethereum transaction hash | Runs the Bybit classifier. |
+| `getAmlEvidence` | Transaction hash, dataset day, transfer ID | Retrieves the selected transfer's prepared evidence. |
+| `generateAmlReport` | Transaction hash, dataset day, transfer ID | Requests the Bybit Gemini report. |
 
 These functions run on the server so API keys and model-service credentials
 are not exposed to browser code.
@@ -448,7 +448,7 @@ service access.
 2. Sort by score and inspect the highest-risk transactions.
 3. Review the factor explanation rather than relying only on the aggregate
    score.
-4. Use **Anti-Money Laundering** on a covered hash or transfer ID and inspect
+4. Use **Anti-Money Laundering** on a covered transaction hash and inspect
    the model prediction and its transfer evidence.
 5. Request a Gemini report and open its evidence citations before using the findings.
 6. If a contract is involved, open **Contract Vulnerabilities**, paste its

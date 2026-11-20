@@ -28,7 +28,7 @@ LOGGER = logging.getLogger("uvicorn.error")
 
 class Query(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    query: str = Field(pattern=r"^(0x[0-9a-fA-F]{64}|[0-9]{1,15})$")
+    query: str = Field(pattern=r"^0x[0-9a-f]{64}$")
 
     @field_validator("query", mode="before")
     @classmethod

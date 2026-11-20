@@ -20,10 +20,11 @@ describe("Bybit AML bridge", () => {
     vi.unstubAllGlobals();
   });
 
-  it("accepts full hashes and Bybit transfer IDs", () => {
+  it("accepts full Ethereum transaction hashes and rejects transfer IDs and addresses", () => {
     expect(bybitQuery.parse({ query: `  ${hash.toUpperCase()}  ` }).query).toBe(hash);
-    expect(bybitQuery.safeParse({ query: "439241" }).success).toBe(true);
+    expect(bybitQuery.safeParse({ query: "439241" }).success).toBe(false);
     expect(bybitQuery.safeParse({ query: `0x${"a".repeat(40)}` }).success).toBe(false);
+    expect(bybitQuery.safeParse({ query: `${hash}0` }).success).toBe(false);
   });
 
   it("sends the original query to Bybit and keeps all transfer predictions", async () => {
