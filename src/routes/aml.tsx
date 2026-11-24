@@ -1,15 +1,19 @@
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { Download, Loader2 } from "lucide-react";
+import { Download, ExternalLink, Loader2 } from "lucide-react";
 import { BybitSankey } from "@/components/app/BybitSankey";
+import { DirectionalFlowGraph, TransferTimeline, TransferTree } from "@/components/app/BybitFlowViews";
 import { downloadFile, PageHeader, Panel, RiskBadge } from "@/components/app/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { generateAmlReport, getAmlEvidence, scoreAml } from "@/lib/analysis.functions";
 import { bybitQuery, type BybitEvidence, type BybitReport, type BybitScore, type BybitTransferQuery } from "@/lib/bybit";
 import { toCsv } from "@/lib/csv";
+import { focusSankey, transferTime } from "@/lib/bybit-flow";
+import { useModuleState } from "@/lib/module-state";
 import { shortAddr } from "@/lib/types";
 
 export const Route = createFileRoute("/aml")({
@@ -22,13 +26,14 @@ export const Route = createFileRoute("/aml")({
 
 function AmlPage() {
   const score = useServerFn(scoreAml);
-  const [query, setQuery] = useState("");
-  const [result, setResult] = useState<(BybitScore & { query: string }) | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
+  const [query, setQuery] = useModuleState("aml.query", "");
+  const [result, setResult] = useModuleState<(BybitScore & { query: string }) | null>("aml.result", null);
+  const [error, setError] = useModuleState<string | null>("aml.error", null);
+  const [pending, setPending] = useModuleState("aml.pending", false);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (pending) return;
     const parsed = bybitQuery.safeParse({ query });
     setResult(null);
     if (!parsed.success) {
@@ -66,10 +71,10 @@ function AmlPage() {
 }
 
 function Predictions({ query, predictions, gemini_available }: BybitScore & { query: string }) {
-  const [selected, setSelected] = useState<BybitTransferQuery>(() => {
-    const first = predictions.find((row) => row.pred_label === 1) ?? predictions[0];
-    return { query, day: first.day, edge_id: first.edge_id };
-  });
+  const [savedSelection, setSelected] = useModuleState<BybitTransferQuery | null>("aml.selected:" + query, null);
+  const match = predictions.find((row) => row.day === savedSelection?.day && row.edge_id === savedSelection.edge_id);
+  const first = match ?? predictions.find((row) => row.pred_label === 1) ?? predictions[0];
+  const selected = { query, day: first.day, edge_id: first.edge_id };
   return <>
     <Panel className="mb-6" title="GraphSAGE + Llama classifier predictions">
       <div className="overflow-auto">
@@ -92,18 +97,22 @@ function Predictions({ query, predictions, gemini_available }: BybitScore & { qu
 function Investigation({ transfer, canReport }: { transfer: BybitTransferQuery; canReport: boolean }) {
   const fetchEvidence = useServerFn(getAmlEvidence);
   const fetchReport = useServerFn(generateAmlReport);
-  const [report, setReport] = useState<BybitReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
+  const caseKey = ["aml.case", transfer.query, transfer.day, transfer.edge_id].join(":");
+  const [report, setReport] = useModuleState<BybitReport | null>(caseKey + ":report", null);
+  const [error, setError] = useModuleState<string | null>(caseKey + ":error", null);
+  const [pending, setPending] = useModuleState(caseKey + ":pending", false);
   const investigation = useQuery({
-    queryKey: ["bybit-evidence", transfer.query, transfer.day, transfer.edge_id],
+    queryKey: ["bybit-evidence", "asset-movement", transfer.query, transfer.day, transfer.edge_id],
     queryFn: () => fetchEvidence({ data: transfer }),
+    staleTime: (query) => query.state.data?.result ? Infinity : 0,
+    gcTime: Infinity,
     retry: false,
   });
   const evidence = investigation.data?.result;
   const evidenceError = investigation.data?.error ?? (investigation.isError ? "Could not load evidence from Chainsight." : null);
 
   async function generateReport() {
+    if (pending) return;
     setError(null);
     setPending(true);
     try {
@@ -128,12 +137,12 @@ function Investigation({ transfer, canReport }: { transfer: BybitTransferQuery; 
       {(evidenceError || error) && <p className="mt-2 text-sm text-destructive" role="alert">{evidenceError || error}</p>}
     </Panel>
     {report && <GeminiReport report={report} />}
-    {evidence && <EvidencePanel evidence={evidence} />}
+    {evidence && <EvidencePanel evidence={evidence} caseKey={caseKey} />}
   </>;
 }
 
 function GeminiReport({ report }: { report: BybitReport }) {
-  const { summary, observations, potential_red_flags, limitations, recommended_review } = report.analysis;
+  const { summary, observations, potential_red_flags, recommended_review } = report.analysis;
   return <Panel className="mb-6" title="Gemini investigation report">
     <p className="mb-3 text-xs text-muted-foreground">{report.model}</p>
     {[summary, ...observations, ...potential_red_flags].map((finding, index) => <div className="mb-4" key={index}>
@@ -143,62 +152,165 @@ function GeminiReport({ report }: { report: BybitReport }) {
     </div>)}
     <h3 className="font-medium">Review actions</h3>
     <ul className="list-inside list-disc text-sm text-muted-foreground">{recommended_review.map((item, index) => <li key={index}>{item}</li>)}</ul>
-    <h3 className="mt-3 font-medium">Report limitations</h3>
-    <ul className="list-inside list-disc text-sm text-muted-foreground">{limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
   </Panel>;
 }
 
 function downloadEvidence(rows: BybitEvidence["rows"]) {
-  const csv = toCsv(rows.map(({ relations, ...row }) => {
-    const cells: Record<string, string | number> = {};
-    for (const [key, value] of Object.entries(row)) {
-      cells[key] = typeof value === "string" && /^\s*[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-    }
-    return { ...cells, relations: relations.join(", ") };
-  }));
-  downloadFile("bybit-evidence.csv", csv);
+  const cells = rows.map(({ relations, bridge_destination, swap_counterpart, chain, asset_symbol, ...row }) => {
+    const fields = {
+      ...row, relations: relations.join(", "), chain: chain ?? "Ethereum", asset_symbol: asset_symbol ?? "",
+      bridge_chain: bridge_destination?.chain ?? "", bridge_asset: bridge_destination?.asset ?? "",
+      bridge_recipient: bridge_destination?.recipient ?? "", swap_asset: swap_counterpart?.asset ?? "",
+      swap_amount: swap_counterpart?.amount ?? "", swap_contract: swap_counterpart?.contract ?? "",
+    };
+    return Object.fromEntries(Object.entries(fields).map(([key, value]) => [
+      key, typeof value === "string" && /^\s*[=+\-@\t\r]/.test(value) ? "'" + value : value,
+    ]));
+  });
+  downloadFile("bybit-evidence.csv", toCsv(cells));
 }
 
-function EvidencePanel({ evidence }: { evidence: BybitEvidence }) {
-  const seedAsset = evidence.rows.find((row) => row.relations.includes("seed"))?.asset;
-  const [asset, setAsset] = useState(seedAsset ?? "");
-  const [includeParallel, setIncludeParallel] = useState(false);
-  const flows = includeParallel ? evidence.flows : evidence.focused_flows ?? evidence.flows;
-  const flow = flows.find((candidate) => candidate.asset === asset) ?? flows[0];
-  const allBands = evidence.flows.find((candidate) => candidate.asset === flow?.asset)?.links.length;
-  return <Panel className="mb-6" title="Bybit transfer evidence" action={
-    <Button size="sm" variant="outline" onClick={() => downloadEvidence(evidence.rows)}><Download />Export CSV</Button>
-  }>
-    <p className="mb-3 text-sm text-muted-foreground">{evidence.rows.length} transfer records · {evidence.missing_context} missing context files{evidence.truncated ? " · Evidence was truncated" : ""}</p>
-    <h3 className="mb-2 font-medium">Fund-flow Sankey diagram</h3>
-    {flow ? <>
-      <div className="mb-3 flex flex-wrap gap-3">
-        {evidence.focused_flows && <label className="flex flex-wrap items-center gap-2 text-sm">View
-          <select className="max-w-full rounded border border-border bg-background p-1" value={includeParallel ? "all" : "seed"} onChange={(event) => setIncludeParallel(event.target.value === "all")}>
-            <option value="seed">Seed, upstream, and downstream</option>
-            <option value="all">All evidence, including parallel transfers</option>
+function EvidencePanel({ evidence, caseKey }: { evidence: BybitEvidence; caseKey: string }) {
+  const seed = evidence.rows.find((row) => row.relations.includes("seed"));
+  const assets = useMemo(() => [...new Set(evidence.rows.map((row) => row.asset))].sort(), [evidence.rows]);
+  const [asset, setAsset] = useModuleState(caseKey + ":asset", seed?.asset ?? assets[0] ?? "");
+  const [view, setView] = useModuleState(caseKey + ":evidence-view", "graph");
+  const [selectedId, setSelectedId] = useModuleState<string | null>(caseKey + ":selected-evidence", seed?.id ?? null);
+  const [centerId, setCenterId] = useModuleState<string | null>(caseKey + ":flow-center", null);
+  const [showAllSankey, setShowAllSankey] = useModuleState(caseKey + ":sankey-show-all", false);
+  const [sankeyReset, setSankeyReset] = useState(0);
+  const activeAsset = assets.includes(asset) ? asset : assets[0] ?? "";
+  const rows = useMemo(() => evidence.rows.filter((row) => row.asset === activeAsset), [evidence.rows, activeAsset]);
+  const selected = evidence.rows.find((row) => row.id === selectedId);
+  const anchor = rows.find((row) => row.id === centerId) ?? (seed?.asset === activeAsset ? seed : undefined) ?? rows[0];
+  const allFlow = evidence.flows.find((candidate) => candidate.asset === activeAsset);
+  const focusedFlow = useMemo(() => allFlow && seed?.asset === activeAsset ? focusSankey(allFlow, rows, seed) : null, [activeAsset, allFlow, rows, seed]);
+  const usingFullSankey = showAllSankey || !focusedFlow;
+  const flow = usingFullSankey ? allFlow : focusedFlow;
+  const canResetSankey = seed && evidence.flows.some((candidate) => candidate.links.some((link) => link.id === seed.id));
+  const viewKey = caseKey + ":asset:" + activeAsset;
+
+  function selectTransfer(id: string | null) {
+    if (id === null) {
+      setSelectedId(null);
+      return;
+    }
+    const match = evidence.rows.find((row) => row.id === id);
+    if (!match) return;
+    setSelectedId(match.id);
+    if (match.asset !== activeAsset) setAsset(match.asset);
+  }
+
+  function resetSankey() {
+    if (!seed) return;
+    setShowAllSankey(false);
+    selectTransfer(seed.id);
+    setSankeyReset((previous) => previous + 1);
+  }
+
+  const viewProps = { rows, selectedId, onSelect: selectTransfer, viewKey };
+
+  return (
+    <Panel className="mb-6" title="Bybit transfer evidence" action={
+      <Button size="sm" variant="outline" onClick={() => downloadEvidence(evidence.rows)}><Download />Export CSV</Button>
+    }>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground">
+          {evidence.rows.length} transfer records. {evidence.missing_context} missing context files.{evidence.truncated && " Evidence was truncated."}
+        </p>
+        {assets.length > 0 && <label className="flex max-w-full items-center gap-2 text-sm">Asset
+          <select className="max-w-full rounded border border-border bg-background p-1" value={activeAsset} onChange={(event) => {
+            setAsset(event.target.value);
+            if (selected?.asset !== event.target.value) setSelectedId(null);
+          }}>
+            {assets.map((option) => <option key={option}>{option}</option>)}
           </select>
         </label>}
-        <label className="flex flex-wrap items-center gap-2 text-sm">Asset
-          <select className="max-w-full rounded border border-border bg-background p-1" value={flow.asset} onChange={(event) => setAsset(event.target.value)}>
-            {flows.map((candidate) => <option key={candidate.asset}>{candidate.asset}</option>)}
-          </select>
-        </label>
       </div>
-      {allBands && flow.links.length < allBands && <p className="mb-2 text-xs text-muted-foreground">Showing {flow.links.length} of {allBands} transfers for this asset. All collected records appear in the evidence table.</p>}
-      <BybitSankey key={`${flow.asset}:${includeParallel}`} flow={flow} />
-      <p className="mt-2 text-xs text-muted-foreground">Red shows the seed. Blue is upstream, green is downstream, and purple is parallel. Amber nodes have missing context.</p>
-      {flow.mode === "events_for_cycles" && <p className="mt-1 text-xs text-muted-foreground">This view contains an address cycle. Each recorded transfer is displayed as its own band.</p>}
-    </> : <p className="text-sm text-muted-foreground">This evidence contains no positive transfer amounts to chart.</p>}
-    <div className="my-4 overflow-auto"><table className="w-full text-left text-xs">
-      <thead className="text-muted-foreground"><tr><th>Evidence</th><th>From</th><th>To</th><th>Amount</th><th>Asset</th><th>Relation</th></tr></thead>
-      <tbody>{evidence.rows.map((row) => <tr key={row.id} id={row.id} className="border-t border-border target:bg-muted">
-        <td className="py-2 font-mono"><a className="text-primary underline" href={`https://etherscan.io/tx/${row.hash}`} target="_blank" rel="noreferrer">{row.id}</a></td>
-        <td title={row.from}>{shortAddr(row.from)}</td><td title={row.to}>{shortAddr(row.to)}</td><td>{row.amount}</td><td>{row.asset}</td><td>{row.relations.join(", ")}</td>
-      </tr>)}</tbody>
-    </table></div>
-    <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">Evidence limits</summary>
-      <ul className="mt-2 list-inside list-disc">{evidence.limitations.map((limit) => <li key={limit}>{limit}</li>)}</ul>
-    </details>
-  </Panel>;
+      <Tabs value={view === "matrix" ? "graph" : view} onValueChange={setView}>
+        <TabsList className="mb-3 h-auto flex-wrap justify-start">
+          <TabsTrigger value="graph">Flow graph</TabsTrigger>
+          <TabsTrigger value="timeline">Timeline</TabsTrigger>
+          <TabsTrigger value="tree">Transfer tree</TabsTrigger>
+          <TabsTrigger value="sankey">Sankey</TabsTrigger>
+        </TabsList>
+        <TabsContent value="graph">
+          {anchor && <DirectionalFlowGraph {...viewProps} anchor={anchor} viewKey={viewKey + ":" + anchor.id} />}
+        </TabsContent>
+        <TabsContent value="timeline"><TransferTimeline {...viewProps} /></TabsContent>
+        <TabsContent value="tree">
+          {anchor && <TransferTree {...viewProps} anchor={anchor} />}
+        </TabsContent>
+        <TabsContent value="sankey">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-muted-foreground">
+              {usingFullSankey
+                ? "Showing all " + (allFlow?.links.length ?? 0) + " chartable transfers for this asset."
+                : "Showing " + focusedFlow?.links.length + " of " + allFlow?.links.length + " transfers around " + seed?.id + "."}
+              {focusedFlow && seed && <span className="ml-2 font-medium text-foreground">{seed.amount} {seed.asset}</span>}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {focusedFlow && <Button size="sm" variant="outline" onClick={() => setShowAllSankey(!usingFullSankey)}>
+                {usingFullSankey ? "Focus on transaction" : "Show all transfers"}
+              </Button>}
+              {canResetSankey && <Button size="sm" variant="outline" onClick={resetSankey}>Reset to transaction</Button>}
+            </div>
+          </div>
+          {flow ? <>
+            <BybitSankey key={viewKey + ":" + usingFullSankey + ":" + sankeyReset} flow={flow} rows={rows}
+              seedId={seed?.id} selectedId={selectedId} onSelectTransfer={selectTransfer} />
+            <p className="mt-2 text-xs text-muted-foreground">Red shows the seed. Blue is upstream, green is downstream, and purple is parallel. Amber nodes have missing context.</p>
+            {usingFullSankey && flow.mode === "events_for_cycles" && <p className="mt-1 text-xs text-muted-foreground">This view contains an address cycle. Each recorded transfer is displayed as its own band.</p>}
+          </> : <p className="text-sm text-muted-foreground">No positive transfer amounts to chart for this asset.</p>}
+        </TabsContent>
+      </Tabs>
+
+      {selected && <section aria-label="Selected evidence transfer" className="my-4 rounded-md border border-border p-3 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="font-semibold">Selected transfer {selected.id}</h4>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" disabled={anchor?.id === selected.id} onClick={() => setCenterId(selected.id)}>Center graph and tree here</Button>
+            {centerId && seed && <Button size="sm" variant="outline" onClick={() => {
+              setCenterId(null);
+              selectTransfer(seed.id);
+            }}>Center on seed</Button>}
+            <Button size="sm" variant="outline" asChild>
+              <a href={"#" + selected.id}>Show in evidence table</a>
+            </Button>
+            <Button size="sm" variant="outline" asChild>
+              <a href={"https://etherscan.io/tx/" + selected.hash} target="_blank" rel="noreferrer">Open in Etherscan</a>
+            </Button>
+          </div>
+        </div>
+        <dl className="mt-3 grid gap-3 md:grid-cols-2">
+          <div><dt className="text-muted-foreground">From</dt><dd className="break-all font-mono text-xs">{selected.from}</dd></div>
+          <div><dt className="text-muted-foreground">To</dt><dd className="break-all font-mono text-xs">{selected.to}</dd></div>
+          <div><dt className="text-muted-foreground">Amount</dt><dd>{selected.amount} {selected.asset}</dd></div>
+          <div><dt className="text-muted-foreground">Time</dt><dd>{transferTime(selected.timestamp)}</dd></div>
+          <div><dt className="text-muted-foreground">Recorded relation</dt><dd className="capitalize">{selected.relations.join(", ")}</dd></div>
+        </dl>
+      </section>}
+
+      <div role="region" aria-label="Transaction evidence" tabIndex={0}
+        className="my-4 max-h-[min(28rem,65vh)] overflow-auto scroll-pt-8 rounded-md border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+        <table className="w-full min-w-[36rem] text-left text-xs">
+          <thead className="sticky top-0 z-10 bg-card text-muted-foreground">
+            <tr className="border-b border-border"><th scope="col" className="py-2">Evidence</th><th scope="col">From</th><th scope="col">To</th><th scope="col">Amount</th><th scope="col">Asset</th><th scope="col">Relation</th></tr>
+          </thead>
+          <tbody>{evidence.rows.map((row) => <tr key={row.id} id={row.id} data-selected={selected?.id === row.id}
+            className="border-t border-border target:bg-muted data-[selected=true]:bg-muted">
+            <td className="py-2 font-mono">
+              <div className="flex items-center gap-2">
+                <button type="button" aria-label={"Select evidence " + row.id} aria-pressed={selected?.id === row.id}
+                  className="text-primary underline-offset-4 hover:underline aria-pressed:font-semibold" onClick={() => selectTransfer(row.id)}>{row.id}</button>
+                <a className="text-muted-foreground hover:text-primary" aria-label={"Open " + row.id + " on Etherscan"}
+                  href={"https://etherscan.io/tx/" + row.hash} target="_blank" rel="noreferrer"><ExternalLink className="h-3 w-3" /></a>
+              </div>
+            </td>
+            <td title={row.from}>{shortAddr(row.from)}</td><td title={row.to}>{shortAddr(row.to)}</td><td>{row.amount}</td><td>{row.asset}</td><td>{row.relations.join(", ")}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+    </Panel>
+  );
 }

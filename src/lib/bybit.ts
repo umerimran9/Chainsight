@@ -39,6 +39,14 @@ export const bybitEvidence = z.object({
     timestamp: z.number().finite(),
     relations: z.array(z.string()),
     depth: z.number().int().nonnegative(),
+    chain: z.string().optional(),
+    asset_symbol: z.string().optional(),
+    bridge_destination: z.object({
+      chain: z.string().nullable(), asset: z.string().nullable(), recipient: z.string().nullable(),
+    }).nullable().optional(),
+    swap_counterpart: z.object({
+      asset: z.string().nullable(), amount: z.string().nullable(), contract: z.string().nullable(),
+    }).nullable().optional(),
   })),
   missing_context: z.number().int().nonnegative(),
   truncated: z.boolean(),
@@ -61,6 +69,7 @@ export const bybitReport = z.object({
 
 export type BybitScore = z.infer<typeof bybitScore>;
 export type BybitEvidence = z.infer<typeof bybitEvidence>;
+export type BybitEvidenceRow = BybitEvidence["rows"][number];
 export type BybitSankeyFlow = z.infer<typeof sankeyFlow>;
 export type BybitReport = z.infer<typeof bybitReport>;
 export type BybitTransferQuery = z.infer<typeof bybitTransferQuery>;

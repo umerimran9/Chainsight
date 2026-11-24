@@ -22,7 +22,12 @@ import uvicorn
 
 DAYS = ("first", "second", "third")
 DEFAULT_WORKSPACE = Path(__file__).resolve().parent.parent / "Bybit_EC"
-DEFAULT_CODE = DEFAULT_WORKSPACE / "Flowshield_ICDM/FlowShield_ETH/P4_SARs_generation"
+BUNDLED_ENGINE = Path(__file__).resolve().parent / "inference_engines" / "bybit"
+DEFAULT_CODE = (
+    BUNDLED_ENGINE
+    if (BUNDLED_ENGINE / "bybit_inference.py").is_file()
+    else DEFAULT_WORKSPACE / "Flowshield_ICDM/FlowShield_ETH/P4_SARs_generation"
+)
 LOGGER = logging.getLogger("uvicorn.error")
 
 
@@ -68,6 +73,33 @@ def sankey_data(evidence, asset_key, connected_sankey):
     return flows
 
 
+def evidence_row(row, asset_key):
+    def field(key):
+        value = str(row.get(key, "")).strip()
+        return value if value.lower() not in ("", "unknown", "nan", "none", "null", "n/a") else None
+
+    kind = row.get("transaction_type")
+    asset = asset_key(row)
+    bridge = None
+    if kind == "cross_chain":
+        bridge = {"chain": field("cross_to_blockchain"), "asset": field("cross_asset"),
+                  "recipient": field("cross_to_true")}
+    swap = None
+    if kind == "token_swap":
+        counterpart = {"asset": field("swap_token_symbol") or field("swap_token_name"),
+                       "amount": field("swap_amount"), "contract": field("swap_token_address")}
+        if any(counterpart.values()):
+            swap = counterpart
+    return {
+        "id": row["evidence_id"], "hash": row["hash"],
+        "from": row.get("from", ""), "to": row.get("to", ""),
+        "amount": row.get("value", ""), "asset": asset, "timestamp": float(row["timeStamp"]),
+        "relations": row["relations"], "depth": row["depth"], "chain": "Ethereum",
+        "asset_symbol": asset.rsplit(" [", 1)[0],
+        "bridge_destination": bridge, "swap_counterpart": swap,
+    }
+
+
 def create_app(engine, days, report_root, gemini_model=None, api_key=None):
     from investigation_reports import asset_key, collect_evidence, connected_sankey, report_analysis, semantic_lookup
 
@@ -104,6 +136,7 @@ def create_app(engine, days, report_root, gemini_model=None, api_key=None):
         except Exception:
             LOGGER.exception("Bybit evidence lookup failed")
             raise HTTPException(503, "Bybit evidence is unavailable for this transfer.") from None
+        evidence["source_chain"] = "Ethereum"
         evidence["prediction"].update({field: prediction[field] for field in (
             "origin", "model_family", "weights_sha256", "features_sha256",
         )})
@@ -123,12 +156,7 @@ def create_app(engine, days, report_root, gemini_model=None, api_key=None):
             focused_evidence = {**result, "transactions": focused_rows}
             focused_flows = sankey_data(focused_evidence, asset_key, connected_sankey) or None
         return {
-            "rows": [{
-                "id": row["evidence_id"], "hash": row["hash"],
-                "from": row.get("from", ""), "to": row.get("to", ""),
-                "amount": row.get("value", ""), "asset": asset_key(row), "timestamp": float(row["timeStamp"]),
-                "relations": row["relations"], "depth": row["depth"],
-            } for row in rows],
+            "rows": [evidence_row(row, asset_key) for row in rows],
             "missing_context": len(result["coverage"]["missing_files"]),
             "truncated": bool(result["coverage"]["truncated"] or result["coverage"]["narrative_truncated"]),
             "limitations": result["limitations"],
@@ -180,7 +208,11 @@ def main():
     sys.path.insert(0, str(source))
     from bybit_inference import BybitInference
 
+    # The bundled weights pair with the prepared GraphSAGE features in the data folder.
     fusion_roots = args.fusion_root or [dataset / "FlowShield_GraphSAGE"]
+    bundled_weights = source / "FlowShield_GraphSAGE"
+    if args.fusion_root is None and bundled_weights.is_dir():
+        fusion_roots.insert(0, bundled_weights)
     days = tuple(dict.fromkeys(args.days))
     engine = BybitInference(dataset, fusion_roots, dataset / "Inference_cache")
     app = create_app(engine, days, dataset / "Chainsight_reports", args.gemini_model or os.getenv("GEMINI_MODEL"), api_key)

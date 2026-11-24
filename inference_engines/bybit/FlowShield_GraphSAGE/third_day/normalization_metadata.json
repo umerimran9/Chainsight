@@ -1,0 +1,68 @@
+{
+  "identity": {
+    "version": 1,
+    "prepared": {
+      "version": 1,
+      "inputs": {
+        "text": {
+          "bytes": 1101440559,
+          "sha256": "407444fe665575c206d60370f1d9647349925de199631d2b10f2b53b19ca7f4c"
+        },
+        "graph": {
+          "bytes": 44280077,
+          "sha256": "8ca6c4fbbc8ac4786e9c44e21b8b500500bc369588b5a55e566a4f94f0196397"
+        },
+        "assignment": {
+          "bytes": 3460150,
+          "sha256": "0f2090aad91197ca68b91a868656f79dfb0c1430f63b7290891927c387dcec8c"
+        },
+        "splits": {
+          "bytes": 3354874,
+          "sha256": "04a309f14965a1fda863ccfd2ce8b15a26988db27a08d0c8055f6fc76539b5e3"
+        },
+        "split_metadata": {
+          "bytes": 270,
+          "sha256": "fe91826c54269a70e153a4bfa74c3198442c1719da51f44b0692bea29ecfa5b1"
+        },
+        "gnn_complete": {
+          "bytes": 1758,
+          "sha256": "7f198e487eeb691c02a9fc2c676df7eeeac110933c903df7920dd8d28ddc7623"
+        },
+        "gnn_metrics": {
+          "bytes": 4163,
+          "sha256": "ece7f79ec93ca350d030a514d9c95594ce2f8234dff314cf27c364606b76aa54"
+        },
+        "gnn_predictions": {
+          "bytes": 7942255,
+          "sha256": "e53259ec539d6ba58ba316f6e8ede933146ce0485959fee92b5d66851a07639c"
+        }
+      },
+      "text_dim": 4096,
+      "graph_dim": 32
+    },
+    "split_fingerprint": "6a0367eda4b3a5ba965925377bc86a198ac8cd47d494a05d6f828a7e4682d479",
+    "config": {
+      "text_dim": 4096,
+      "graph_dim": 32,
+      "projection_dim": 256,
+      "hidden_dim": 64,
+      "heads": 4,
+      "dropout": 0.1,
+      "runs": 3,
+      "max_epochs": 50,
+      "patience": 10,
+      "batch_size": 256,
+      "learning_rate": 0.001,
+      "weight_decay": 0.0,
+      "grad_clip": 5.0,
+      "weighted_loss": true,
+      "standardize": true,
+      "model_seed": 42
+    }
+  },
+  "artifact": {
+    "bytes": 34046,
+    "sha256": "43db5ad09c4e1294840f6e2ff3ccf0cf148291db0571dc8f31b3f4600f31b04e"
+  },
+  "fit_partition": "train"
+}

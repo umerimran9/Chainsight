@@ -1,6 +1,8 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
 import { Activity, FileCode2, LayoutGrid, Network } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { bcccQuery } from "@/lib/bccc";
+import { useModuleState } from "@/lib/module-state";
 
 const NAV = [
   { to: "/", label: "Overview", icon: LayoutGrid },
@@ -10,6 +12,17 @@ const NAV = [
 ] as const;
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const path = useRouterState({ select: (state) => state.location.pathname });
+  const [transaction, rememberTransaction] = useModuleState<string | null>("transactions.detail", null);
+  useEffect(() => {
+    if (path === "/transactions") {
+      rememberTransaction(null);
+    } else if (path.startsWith("/transactions/")) {
+      const parsed = bcccQuery.safeParse({ hash: path.split("/")[2] });
+      rememberTransaction(parsed.success ? parsed.data.hash : null);
+    }
+  }, [path, rememberTransaction]);
+
   return (
     <div className="min-h-screen bg-background lg:flex">
       <aside className="border-b border-sidebar-border bg-sidebar lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:shrink-0 lg:border-b-0 lg:border-r">
@@ -24,7 +37,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           {NAV.map(({ to, label, icon: Icon }) => (
             <Link
               key={to}
-              to={to}
+              {...(to === "/transactions" && transaction
+                ? { to: "/transactions/$hash" as const, params: { hash: transaction } }
+                : { to })}
               activeOptions={{ exact: to === "/" }}
               className="flex shrink-0 items-center gap-2.5 rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
               activeProps={{ className: "bg-sidebar-accent text-sidebar-accent-foreground font-medium" }}

@@ -1,0 +1,104 @@
+{
+  "identity": {
+    "version": 1,
+    "prepared": {
+      "version": 1,
+      "inputs": {
+        "text": {
+          "bytes": 919055256,
+          "sha256": "cfa7c5e0264c5195f5d94ff63d06be2a3727236649535ac0efadcb9638958e9a"
+        },
+        "graph": {
+          "bytes": 36892784,
+          "sha256": "e5a90ee3c4d32119fcb9a37d9d7165fceba91073db1ff5ed59874b1cef771777"
+        },
+        "assignment": {
+          "bytes": 2764655,
+          "sha256": "33ac69908e1230a37af6bf7499c5e76876167b7c5a81c03efd50cad61c69dd44"
+        },
+        "splits": {
+          "bytes": 2801194,
+          "sha256": "392128052762b1eacd26504e3d3f807bfb58de0ec1faf98e031afcd494fc4416"
+        },
+        "split_metadata": {
+          "bytes": 270,
+          "sha256": "0b5ccddbef1bd6ccda5cccbc6e587b531b42c49773faaad7466d819e811dcfe4"
+        },
+        "gnn_complete": {
+          "bytes": 1758,
+          "sha256": "d12ec4b9293a2114e4b8e77f6f57ee41f9b8db09e3494b557bcbd93bd206dcc1"
+        },
+        "gnn_metrics": {
+          "bytes": 4170,
+          "sha256": "403ca8c2e80f0e90e953d394196e7877c1db86e1b518147211d7cbfd58435f55"
+        },
+        "gnn_predictions": {
+          "bytes": 6437023,
+          "sha256": "7c0f7ace75c818bc5019d96312e9b95f55751130abb072a16b50297cc8a8a164"
+        }
+      },
+      "text_dim": 4096,
+      "graph_dim": 32
+    },
+    "split_fingerprint": "df278e0728075d01bfda8d649dbaf4e017a550f64c3987f928480c62902f1a14",
+    "config": {
+      "text_dim": 4096,
+      "graph_dim": 32,
+      "projection_dim": 256,
+      "hidden_dim": 64,
+      "heads": 4,
+      "dropout": 0.1,
+      "runs": 3,
+      "max_epochs": 50,
+      "patience": 10,
+      "batch_size": 256,
+      "learning_rate": 0.001,
+      "weight_decay": 0.0,
+      "grad_clip": 5.0,
+      "weighted_loss": true,
+      "standardize": true,
+      "model_seed": 42
+    }
+  },
+  "selected_run": 3,
+  "rows": 174977,
+  "test_macro_f1": 0.9921876667803401,
+  "artifacts": {
+    "best_edge_classifier.pt": {
+      "bytes": 6477221,
+      "sha256": "e31abf9e897238f6bcaf584c5f95d5135eb5022f3f2c8051e6eff85718719a12"
+    },
+    "best_model_metadata.json": {
+      "bytes": 590,
+      "sha256": "de2e50f2c03b47ff312580bf64332f821d03229b487e03dcbe48261a9d557674"
+    },
+    "normalization.npz": {
+      "bytes": 34046,
+      "sha256": "b8d44a87ba70bf1101d4589776b55b71225555e32fa6989b60dcd4de1a9f915a"
+    },
+    "normalization_metadata.json": {
+      "bytes": 2001,
+      "sha256": "e022e691cc5aa385add83c591e212442c23c35b9fab88d922a37527bb276e970"
+    },
+    "all_edges_prediction.csv": {
+      "bytes": 6250928,
+      "sha256": "a78558fe2df06947ec0507273882a46fd4b7cfe6d79846e3e11732dde222763b"
+    },
+    "test_predictions.csv": {
+      "bytes": 1187741,
+      "sha256": "8e6cf5fa4088b006fed1ab6d0a549437c614d35d29f9b8ba1b6be2308f99faea"
+    },
+    "flagged_test_transactions.csv": {
+      "bytes": 77086,
+      "sha256": "2b1de25afbfbc246e3efbd252b2dc1c1dd01f59c9cfa5345b4587c87d0918b4e"
+    },
+    "metrics.json": {
+      "bytes": 1675,
+      "sha256": "45da222d9fe17d798d3f235244b2e3458d439b4c2c3e6a4e747ebfc2b41a8f45"
+    },
+    "split_assignment.csv": {
+      "bytes": 2764655,
+      "sha256": "bae75a8aefbfb6d1c40f41ce4f67b5437689debbb17b0194a73c0abec2aa6bb4"
+    }
+  }
+}

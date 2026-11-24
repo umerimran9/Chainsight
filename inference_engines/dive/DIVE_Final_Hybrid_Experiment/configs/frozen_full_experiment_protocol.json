@@ -1,0 +1,80 @@
+{
+  "status": "frozen_before_full_training",
+  "seed": 20261109,
+  "manifest": "D:\\ZENODO-FYP-SC\\DIVE_Final_Hybrid_Experiment\\data\\split_manifest_v3.csv",
+  "manifest_sha256": "1B3B7DE4EC423BB9481ACF0CE310F111E4B0649579203B79546AC516CAD0C064",
+  "contracts": {
+    "retained": 22113,
+    "excluded_conflicting_duplicates": 217,
+    "train": 15474,
+    "validation": 3320,
+    "test": 3319
+  },
+  "primary_metric": "validation_macro_f1",
+  "test_policy": "Do not transform or score test until component selection, fusion weight, and thresholds are frozen.",
+  "tfidf_lr": {
+    "tfidf": {
+      "ngram_range": [1, 2],
+      "max_features": 100000,
+      "min_df": 2,
+      "max_df": 0.995,
+      "sublinear_tf": true,
+      "lowercase": false,
+      "dtype": "float32"
+    },
+    "logistic_regression": {
+      "solver": "liblinear",
+      "penalty": "l2",
+      "C": 1.0,
+      "class_weight": "balanced",
+      "max_iter": 2000
+    }
+  },
+  "catboost_pre": {
+    "iterations": 1000,
+    "depth": 6,
+    "learning_rate": 0.05,
+    "loss_function": "Logloss",
+    "eval_metric": "Logloss",
+    "l2_leaf_reg": 3.0,
+    "random_strength": 1.0,
+    "bootstrap_type": "Bayesian",
+    "bagging_temperature": 1.0,
+    "early_stopping_rounds": 50,
+    "class_weight": "negative_train_count / positive_train_count"
+  },
+  "catboost_iteration_note": "Pilot labels reached the 300-iteration cap, so the full maximum is increased to 1000 while validation early stopping remains mandatory.",
+  "lightgbm_pre": {
+    "n_estimators": 500,
+    "learning_rate": 0.05,
+    "num_leaves": 31,
+    "max_depth": -1,
+    "min_child_samples": 20,
+    "subsample": 0.8,
+    "colsample_bytree": 0.8,
+    "reg_alpha": 0.0,
+    "reg_lambda": 1.0,
+    "early_stopping_rounds": 30,
+    "scale_pos_weight": "negative_train_count / positive_train_count",
+    "categorical_policy": "training-only ordinal mapping; unknown categories map to -1"
+  },
+  "pre_model_selection": {
+    "candidates": ["catboost_pre", "lightgbm_pre"],
+    "rule": "Highest full-validation Macro F1; Macro Average Precision tie-break"
+  },
+  "hybrid": {
+    "components": ["tfidf_lr", "selected_pre_model"],
+    "formula": "alpha * tfidf_probability + (1 - alpha) * pre_probability",
+    "alpha_grid": [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0],
+    "selection": "Highest full-validation Macro F1; Macro Average Precision tie-break; then alpha closest to 0.5",
+    "thresholds": "One maximum-F1 threshold per label selected on validation only"
+  },
+  "pilot_results": {
+    "tfidf_lr_macro_f1": 0.7061829647331432,
+    "catboost_pre_macro_f1": 0.7691794174119799,
+    "lightgbm_pre_macro_f1": 0.805925340881801,
+    "hybrid_macro_f1": 0.8119660872437666,
+    "pilot_selected_alpha": 0.4,
+    "test_split_used": false
+  }
+}

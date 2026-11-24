@@ -16,6 +16,7 @@ import uvicorn
 
 
 DEFAULT_WORKSPACE = Path(__file__).resolve().parent.parent / "ZENODO-FYP-SC"
+BUNDLED_ENGINE = Path(__file__).resolve().parent / "inference_engines" / "dive"
 LEGACY_WORKSPACE = PureWindowsPath(r"D:\ZENODO-FYP-SC")
 SCANNER_PATH = Path("DIVE_Final_Hybrid_Experiment/deployment/known_dive_hybrid/hybrid_inference.py")
 LOGGER = logging.getLogger("uvicorn.error")
@@ -35,7 +36,8 @@ class ContractQuery(BaseModel):
 
 
 def load_scanner(workspace: Path):
-    scanner_file = workspace / SCANNER_PATH
+    engine = BUNDLED_ENGINE if (BUNDLED_ENGINE / SCANNER_PATH).is_file() else workspace
+    scanner_file = engine / SCANNER_PATH
     if not scanner_file.is_file():
         raise FileNotFoundError(f"Frozen DIVE scanner is missing: {scanner_file}")
     spec = importlib.util.spec_from_file_location("dive_frozen_inference", scanner_file)
@@ -44,10 +46,18 @@ def load_scanner(workspace: Path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
 
+    # The frozen engine locates its models beside its source. Large lookup files
+    # and canonical Solidity sources are supplied by the DIVE data workspace.
+    project = workspace / "DIVE_Final_Hybrid_Experiment"
+    module.SOURCE_MANIFEST = project / "data" / "source_manifest.csv"
+    module.SOURCES = project / "data" / "cleaned_sources"
+    module.PRE_TABLE = workspace / "DIVE_Hybrid_PRE" / "data" / "pre_joined_deployable.csv"
+    module.SCHEMA = workspace / "DIVE_Hybrid_PRE" / "data" / "pre_feature_schema.json"
+
     def resolve_artifact(value):
         legacy = PureWindowsPath(value)
         if legacy.is_relative_to(LEGACY_WORKSPACE):
-            return workspace.joinpath(*legacy.relative_to(LEGACY_WORKSPACE).parts)
+            return engine.joinpath(*legacy.relative_to(LEGACY_WORKSPACE).parts)
         return Path(value)
 
     # The frozen scanner uses Path() for registry entries during initialization.

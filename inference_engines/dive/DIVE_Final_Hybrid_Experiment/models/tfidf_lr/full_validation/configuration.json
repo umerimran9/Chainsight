@@ -1,0 +1,66 @@
+{
+  "experiment": "TF-IDF + Logistic Regression full train/validation selection",
+  "seed": 20261109,
+  "test_split_used": false,
+  "train_contracts": 15474,
+  "validation_contracts": 3320,
+  "tfidf": {
+    "ngram_range": [
+      1,
+      2
+    ],
+    "max_features": 100000,
+    "min_df": 2,
+    "max_df": 0.995,
+    "sublinear_tf": true,
+    "lowercase": false,
+    "dtype": "float32"
+  },
+  "logistic_regression": {
+    "solver": "liblinear",
+    "penalty": "l2",
+    "C": 1.0,
+    "class_weight": "balanced",
+    "max_iter": 2000
+  },
+  "label_order": [
+    "Reentrancy",
+    "Access Control",
+    "Arithmetic",
+    "Unchecked Return Values",
+    "DoS",
+    "Bad Randomness",
+    "Front Running",
+    "Time manipulation"
+  ],
+  "matrix": {
+    "training_shape": [
+      15474,
+      100000
+    ],
+    "validation_shape": [
+      3320,
+      100000
+    ],
+    "training_nnz": 13615865,
+    "validation_nnz": 2906401,
+    "training_sparse_bytes": 108988820,
+    "validation_sparse_bytes": 23264492,
+    "vocabulary_size": 100000
+  },
+  "elapsed_seconds_before_reload": 205.02406640001573,
+  "versions": {
+    "python": "3.10.11 (tags/v3.10.11:7d4cc5a, Apr  5 2023, 00:38:17) [MSC v.1929 64 bit (AMD64)]",
+    "numpy": "2.2.6",
+    "scipy": "1.15.3",
+    "scikit_learn": "1.7.2",
+    "joblib": "1.5.3"
+  },
+  "input_hashes": {
+    "manifest": "1B3B7DE4EC423BB9481ACF0CE310F111E4B0649579203B79546AC516CAD0C064",
+    "protocol": "8CBED2BF32E9837C7C2C5A85EFB0AF374F231F5678BF6C494786F9E3E358F31E",
+    "schema": "CDD149EDE74F33DB5901AA7F7DC876C397302E77007C7478939E014A76EDCE58",
+    "lexer": "4A41916AD057A4A93743F298F002D2A87A2E3F0374678E56724856B10C532BA0"
+  },
+  "elapsed_seconds_total": 239.55145820003236
+}

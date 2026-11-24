@@ -3,8 +3,11 @@
  * DIVE contract and Bybit AML scoring each use their own inference service.
  */
 import type { ZodType } from "zod";
+import { bcccCsvResult, bcccEvidence, bcccReplay, bcccScore } from "./bccc";
 import { bybitEvidence, bybitReport, bybitScore, type BybitTransferQuery } from "./bybit";
 import { diveReport, type DiveQuery } from "./dive";
+import { getTransactionPair } from "./etherscan.server";
+import { liveAssessment, type WatchCursor } from "./live-watch";
 import {
   MIXERS, levelOf,
   type Factor, type ScoreResponse, type ScoredTx, type Tx,
@@ -66,6 +69,79 @@ export async function scoreTxs(txs: Tx[]): Promise<ScoreResponse> {
     return { source: "heuristic", note: `Model service unavailable (${(e as Error).message}); rule-based scores shown.`, results: heuristicTx(txs) };
   }
   return { source: "heuristic", results: heuristicTx(txs) };
+}
+
+const bcccErrors: Record<string, string> = {
+  outside_bccc: "This hash is outside the BCCC dataset. You can inspect its live Etherscan evidence below.",
+  ambiguous_bccc: "This hash has conflicting feature rows in BCCC.",
+  invalid_receipt_pair: "The Etherscan transaction and receipt could not be validated together.",
+};
+
+async function callBccc<T>(path: string, input: Record<string, unknown>, schema: ZodType<T>, timeout = 10_000) {
+  const base = process.env["BCCC_API_URL"] || "http://127.0.0.1:8767";
+  const key = process.env["BCCC_API_KEY"];
+  const unavailable = { result: null, error: "The BCCC inference service is unavailable." };
+  try {
+    const response = await fetch(`${base.replace(/\/+$/, "")}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(timeout),
+    });
+    if (!response.ok) {
+      const body = await response.json();
+      if (response.status === 422 && body?.detail?.code === "invalid_bccc_csv" && typeof body.detail.message === "string") {
+        return { result: null, error: body.detail.message as string };
+      }
+      return { result: null, error: bcccErrors[body?.detail?.code] ?? unavailable.error };
+    }
+    const parsed = schema.parse(await response.json());
+    return { result: parsed, error: null };
+  } catch {
+    return unavailable;
+  }
+}
+
+export function scoreBcccFeatureCsv(input: { csv: string; explainRow?: number | undefined }) {
+  return callBccc("/score/bccc/csv", input, bcccCsvResult, 120_000);
+}
+
+export async function scoreNextBcccReplay(cursor: number) {
+  const response = await callBccc("/replay/bccc", { cursor }, bcccReplay);
+  if (response.result?.row && response.result.nextCursor !== cursor + 1) {
+    return { result: null, error: "The BCCC replay returned an unexpected sequence number." };
+  }
+  return response;
+}
+
+export async function scanBccc(hash: string) {
+  const response = await callBccc("/score/bccc", { hash, explain: true }, bcccScore);
+  if (response.result && response.result.hash !== hash) {
+    return { result: null, error: "The BCCC inference service returned a different hash." };
+  }
+  return response;
+}
+
+export async function inspectBcccEvidence(hash: string) {
+  try {
+    const pair = await getTransactionPair(hash);
+    return await callBccc("/features/bccc", { hash, ...pair }, bcccEvidence);
+  } catch (error) {
+    return { result: null, error: error instanceof Error ? error.message : "Etherscan evidence is unavailable." };
+  }
+}
+
+export async function assessLiveBccc(hash: string, position: WatchCursor) {
+  const pair = await getTransactionPair(hash);
+  const { result, error } = await callBccc("/score/bccc/live", { hash, ...position, ...pair }, liveAssessment);
+  if (!result) throw new Error(error ?? "The BCCC live assessment is unavailable.");
+  if (result.evidence.hash !== hash || result.evidence.blockNumber !== String(position.blockNumber)
+    || (result.status === "scored" && (result.score.hash !== hash || result.score.blockNumber !== result.evidence.blockNumber))) {
+    throw new Error("BCCC returned an assessment for a different transaction.");
+  }
+  const status = "status" in pair.receipt ? pair.receipt.status : undefined;
+  const execution = status === "0x1" ? "success" : status === "0x0" ? "reverted" : "unknown";
+  return { assessment: result, execution } as const;
 }
 
 export async function scanContract(data: DiveQuery) {

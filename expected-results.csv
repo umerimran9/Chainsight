@@ -1,0 +1,22 @@
+Group,Filename,Flagged checks,Expected findings
+01-original-no-flags,32.sol,0,None
+01-original-no-flags,162.sol,0,None
+01-original-no-flags,522.sol,0,None
+01-original-no-flags,559.sol,0,None
+01-original-no-flags,635.sol,0,None
+02-original-flagged,9.sol,1,Reentrancy
+02-original-flagged,39.sol,1,Access Control
+02-original-flagged,1149.sol,1,Arithmetic
+02-original-flagged,17704.sol,1,Unchecked Return Values
+02-original-flagged,7.sol,1,DoS
+02-original-flagged,1936.sol,3,Reentrancy | Access Control | Bad Randomness
+02-original-flagged,5449.sol,2,Access Control | Front Running
+02-original-flagged,589.sol,1,Time manipulation
+02-original-flagged,36.sol,4,Reentrancy | Access Control | Arithmetic | DoS
+02-original-flagged,42.sol,2,Access Control | Arithmetic
+03-extra-multiple-findings,78.sol,6,Reentrancy | Access Control | Arithmetic | Unchecked Return Values | DoS | Time manipulation
+03-extra-multiple-findings,2323.sol,6,Reentrancy | Access Control | Arithmetic | DoS | Front Running | Time manipulation
+03-extra-multiple-findings,5005.sol,6,Reentrancy | Access Control | Arithmetic | DoS | Bad Randomness | Front Running
+03-extra-multiple-findings,9352.sol,6,Access Control | Arithmetic | Unchecked Return Values | DoS | Bad Randomness | Time manipulation
+03-extra-multiple-findings,58.sol,5,Reentrancy | Arithmetic | Unchecked Return Values | DoS | Time manipulation
+03-extra-multiple-findings,475.sol,5,Reentrancy | Access Control | Arithmetic | Unchecked Return Values | Time manipulation

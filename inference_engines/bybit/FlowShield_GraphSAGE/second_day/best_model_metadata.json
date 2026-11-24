@@ -1,0 +1,29 @@
+{
+  "model_type": "flowshield_fusion",
+  "input_dim": 4096,
+  "text_dim": 4096,
+  "graph_dim": 32,
+  "projection_dim": 256,
+  "hidden_dim": 64,
+  "heads": 4,
+  "selected_run": 3,
+  "validation": {
+    "accuracy": 0.9985140734390627,
+    "macro_f1": 0.9924964467660805,
+    "weighted_f1": 0.9985148415078171,
+    "positive_f1": 0.9857768052516412,
+    "positive_precision": 0.9846994535519126,
+    "positive_recall": 0.9868565169769989,
+    "confusion_matrix": [
+      [
+        33141,
+        28
+      ],
+      [
+        24,
+        1802
+      ]
+    ],
+    "loss": 0.03454206883907318
+  }
+}

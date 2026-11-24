@@ -1,9 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { bcccCsvQuery, bcccQuery, bcccReplayQuery } from "./bccc";
 import { bybitQuery, bybitTransferQuery } from "./bybit";
 import { diveQuery } from "./dive";
-import { getAddressTxs } from "./etherscan.server";
-import { getBybitEvidence, getBybitReport, scanContract, scoreBybit, scoreTxs } from "./models.server";
+import { getAddressTxs, getNextWatchedTransaction } from "./etherscan.server";
+import { watchQuery } from "./live-watch";
+import { assessLiveBccc, scoreBcccFeatureCsv, getBybitEvidence, getBybitReport, inspectBcccEvidence, scanBccc, scanContract, scoreBybit, scoreNextBcccReplay, scoreTxs } from "./models.server";
 import type { Tx } from "./types";
 
 const addr = z.string().trim().regex(/^0x[a-fA-F0-9]{40}$/, "Enter a valid Ethereum address");
@@ -27,6 +29,35 @@ export const scoreAddress = createServerFn({ method: "POST" })
 export const scoreTransactions = createServerFn({ method: "POST" })
   .inputValidator((d) => z.object({ transactions: z.array(txSchema).max(5000) }).parse(d))
   .handler(async ({ data }) => scoreTxs(data.transactions as Tx[]));
+
+export const scoreBcccCsv = createServerFn({ method: "POST" })
+  .validator((input) => bcccCsvQuery.parse(input))
+  .handler(({ data }) => scoreBcccFeatureCsv(data));
+
+export const nextBcccReplay = createServerFn({ method: "POST" })
+  .validator((input) => bcccReplayQuery.parse(input))
+  .handler(({ data }) => scoreNextBcccReplay(data.cursor));
+
+export const scoreBcccHash = createServerFn({ method: "POST" })
+  .validator((input) => bcccQuery.parse(input))
+  .handler(({ data }) => scanBccc(data.hash));
+
+export const getBcccEvidence = createServerFn({ method: "POST" })
+  .validator((input) => bcccQuery.parse(input))
+  .handler(({ data }) => inspectBcccEvidence(data.hash));
+
+export const pollLiveTransactions = createServerFn({ method: "POST" })
+  .validator((input) => watchQuery.parse(input))
+  .handler(async ({ data }) => {
+    try {
+      const next = await getNextWatchedTransaction(data);
+      if (!next.transaction) return { cursor: next.cursor, row: null, error: null };
+      const result = await assessLiveBccc(next.transaction.hash, next.transaction.position);
+      return { cursor: next.cursor, row: { ...next.transaction, ...result }, error: null };
+    } catch (error) {
+      return { cursor: data.cursor, row: null, error: error instanceof Error ? error.message : "The live watch could not fetch the next transaction." };
+    }
+  });
 
 export const scanContractCode = createServerFn({ method: "POST" })
   .validator((input) => diveQuery.parse(input))

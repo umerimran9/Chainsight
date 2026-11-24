@@ -1,0 +1,10 @@
+{
+  "Reentrancy": 0.4853400722438269,
+  "Access Control": 0.5032589127744436,
+  "Arithmetic": 0.5330342769382819,
+  "Unchecked Return Values": 0.5570091225265493,
+  "DoS": 0.5052832035896913,
+  "Bad Randomness": 0.5988749153128662,
+  "Front Running": 0.5292225735274352,
+  "Time manipulation": 0.6425856757063911
+}

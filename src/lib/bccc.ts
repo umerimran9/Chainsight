@@ -1,0 +1,95 @@
+import { z } from "zod";
+
+export const bcccQuery = z.object({
+  hash: z.string().trim().regex(/^0x[a-fA-F0-9]{64}$/, "Enter a valid Ethereum transaction hash")
+    .transform((hash) => hash.toLowerCase()),
+});
+
+const bcccScoreSummary = z.object({
+  hash: z.string(),
+  source: z.literal("bccc_dataset"),
+  blockNumber: z.string(),
+  score: z.number().min(0).max(1),
+  threshold: z.number().min(0).max(1),
+  alert: z.boolean(),
+  featureCount: z.number().int().positive(),
+});
+
+export const bcccReplayQuery = z.object({ cursor: z.number().int().nonnegative() });
+
+export const bcccReplayRow = bcccScoreSummary.extend({
+  sequence: z.number().int().positive(),
+  transactionIndex: z.number().int().nonnegative(),
+}).refine((value) => value.alert === (value.score >= value.threshold));
+
+export const bcccReplay = z.object({
+  total: z.number().int().positive(),
+  nextCursor: z.number().int().nonnegative(),
+  row: bcccReplayRow.nullable(),
+}).refine(({ total, nextCursor, row }) => nextCursor <= total
+  && (row ? row.sequence === nextCursor : nextCursor === total));
+
+const bcccExplanation = z.object({
+    method: z.literal("tree_shap"),
+    baseline: z.number().min(0).max(1),
+    drivers: z.array(z.object({
+      feature: z.string(),
+      modelValue: z.number(),
+      contribution: z.number(),
+    })).max(6),
+    otherImpact: z.number(),
+});
+
+export const bcccScore = bcccScoreSummary.extend({
+  explanation: bcccExplanation,
+}).refine((value) => {
+  const { baseline, drivers, otherImpact } = value.explanation;
+  const reconstructed = drivers.reduce((total, driver) => total + driver.contribution, baseline + otherImpact);
+  return value.alert === (value.score >= value.threshold)
+    && Math.abs(reconstructed - value.score) <= 1e-8;
+});
+
+export const bcccEvidence = z.object({
+  hash: z.string(),
+  blockNumber: z.string(),
+  from: z.string(),
+  to: z.string().nullable(),
+  logCount: z.number().int().nonnegative(),
+  modelFeatureCount: z.number().int().positive(),
+  features: z.object({
+    length_to: z.string().nullable(),
+    gas_used: z.string(),
+    gas_efficiency: z.string().nullable(),
+    value: z.string(),
+    total_gas_cost: z.string(),
+    event_activity_flag: z.string(),
+    effective_gas_price: z.string(),
+    cumulative_gas_used: z.string(),
+    is_same_address: z.string(),
+    gas_price_ratio: z.string().nullable(),
+    length_log: z.string(),
+  }),
+});
+
+export type BcccReplayRow = z.infer<typeof bcccReplayRow>;
+export type BcccScore = z.infer<typeof bcccScore>;
+export type BcccEvidence = z.infer<typeof bcccEvidence>;
+
+export const bcccCsvLimit = 8 * 1024 * 1024;
+export const bcccCsvQuery = z.object({
+  csv: z.string().min(1).max(bcccCsvLimit),
+  explainRow: z.number().int().positive().optional(),
+});
+export const bcccCsvResult = z.object({
+  source: z.literal("bccc_csv"),
+  threshold: z.number().min(0).max(1),
+  featureCount: z.number().int().positive(),
+  rows: z.array(z.object({
+    row: z.number().int().positive(),
+    hash: z.string().nullable(),
+    score: z.number().min(0).max(1),
+    alert: z.boolean(),
+    explanation: bcccExplanation.optional(),
+  })).min(1).max(5000),
+}).refine(result => result.rows.every(row => row.alert === (row.score >= result.threshold)));
+export type BcccCsvResult = z.infer<typeof bcccCsvResult>;

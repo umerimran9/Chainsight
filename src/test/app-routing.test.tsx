@@ -14,4 +14,13 @@ describe("App routing", () => {
 
     expect(matches.at(-1)?.routeId).not.toBe(rootRouteId);
   });
+
+  it("opens a BCCC transaction in a separate analysis route", () => {
+    const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
+    const hash = "0x" + "a".repeat(64);
+    const matches = router.matchRoutes("/transactions/" + hash);
+
+    expect(matches.map((entry) => entry.routeId)).toEqual([rootRouteId, "/transactions_/$hash"]);
+    expect(matches.at(-1)?.params).toMatchObject({ hash });
+  });
 });

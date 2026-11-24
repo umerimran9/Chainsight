@@ -1,0 +1,120 @@
+{
+  "status": "frozen_before_first_test_evaluation",
+  "selected_pre_model": "lightgbm_pre",
+  "selected_tfidf_weight": 0.4,
+  "selected_pre_weight": 0.6,
+  "files": {
+    "v3_manifest": {
+      "path": "D:\\ZENODO-FYP-SC\\DIVE_Final_Hybrid_Experiment\\data\\split_manifest_v3.csv",
+      "size_bytes": 4362427,
+      "sha256": "1B3B7DE4EC423BB9481ACF0CE310F111E4B0649579203B79546AC516CAD0C064"
+    },
+    "v3_exclusions": {
+      "path": "D:\\ZENODO-FYP-SC\\DIVE_Final_Hybrid_Experiment\\data\\split_v3_exclusions.csv",
+      "size_bytes": 52226,
+      "sha256": "D8A669CA17D50ED1BB08423B92F5F8590438162387F9AC310722CB7916D9B223"
+    },
+    "frozen_protocol": {
+      "path": "D:\\ZENODO-FYP-SC\\DIVE_Final_Hybrid_Experiment\\configs\\frozen_full_experiment_protocol.json",
+      "size_bytes": 2842,
+      "sha256": "8CBED2BF32E9837C7C2C5A85EFB0AF374F231F5678BF6C494786F9E3E358F31E"
+    },
+    "tfidf_bundle": {
+      "path": "D:\\ZENODO-FYP-SC\\DIVE_Final_Hybrid_Experiment\\models\\tfidf_lr\\full_validation\\tfidf_lr_full_validation.joblib",
+      "size_bytes": 6253293,
+      "sha256": "CE1D5834CB7D45E496F58FDDB04698AE47592E86054309D84A4B635C79659326"
+    },
+    "tfidf_configuration": {
+      "path": "D:\\ZENODO-FYP-SC\\DIVE_Final_Hybrid_Experiment\\models\\tfidf_lr\\full_validation\\configuration.json",
+      "size_bytes": 1777,
+      "sha256": "9B5347FD5E61E313B96C6889EB409CE08340A14A4394A9B32E109DA48A059359"
+    },
+    "tfidf_validation_predictions": {
+      "path": "D:\\ZENODO-FYP-SC\\DIVE_Final_Hybrid_Experiment\\models\\tfidf_lr\\full_validation\\validation_predictions.npz",
+      "size_bytes": 207682,
+      "sha256": "39CD6660C9A9420EC63ED2BF04D8D3EC29F7395E1292CA712169C48B3E042188"
+    },
+    "catboost_bundle": {
+      "path": "D:\\ZENODO-FYP-SC\\DIVE_Final_Hybrid_Experiment\\models\\catboost\\full_validation\\catboost_pre_full_validation_bundle.pkl",
+      "size_bytes": 6594347,
+      "sha256": "074029CF9EC94B92C58738494915616E0AB9E51027F387353DB7FAF11311A373"
+    },
+    "catboost_configuration": {
+      "path": "D:\\ZENODO-FYP-SC\\DIVE_Final_Hybrid_Experiment\\models\\catboost\\full_validation\\configuration.json",
+      "size_bytes": 8295,
+      "sha256": "F8075EE853C57194252C8F5A02F5F8794684D848D10BFA222DC3A74985B5A718"
+    },
+    "catboost_validation_predictions": {
+      "path": "D:\\ZENODO-FYP-SC\\DIVE_Final_Hybrid_Experiment\\models\\catboost\\full_validation\\validation_predictions.npz",
+      "size_bytes": 214136,
+      "sha256": "C3451767C6DE1C2A7ACDEBE85E6DB8CC980600B5839811230F7EC77B9CFF02A8"
+    },
+    "lightgbm_bundle": {
+      "path": "D:\\ZENODO-FYP-SC\\DIVE_Final_Hybrid_Experiment\\models\\lightgbm\\full_validation\\lightgbm_pre_full_validation_bundle.pkl",
+      "size_bytes": 9123291,
+      "sha256": "1AE298FC39C6BCAD00B07E940427B14C8EA45EB4D91C45D141DE05C72650A78E"
+    },
+    "lightgbm_configuration": {
+      "path": "D:\\ZENODO-FYP-SC\\DIVE_Final_Hybrid_Experiment\\models\\lightgbm\\full_validation\\configuration.json",
+      "size_bytes": 12635,
+      "sha256": "95FC62BEE4C580808571FF34B4199017990D583C32FE9825A9E0A52E2D850DE8"
+    },
+    "lightgbm_validation_predictions": {
+      "path": "D:\\ZENODO-FYP-SC\\DIVE_Final_Hybrid_Experiment\\models\\lightgbm\\full_validation\\validation_predictions.npz",
+      "size_bytes": 203764,
+      "sha256": "905B11E5C59795A57AED03886286637F732FBCCBE522FD43BCFC80E59C9EB9B1"
+    },
+    "hybrid_bundle": {
+      "path": "D:\\ZENODO-FYP-SC\\DIVE_Final_Hybrid_Experiment\\models\\hybrid\\full_validation\\hybrid_full_validation_bundle.pkl",
+      "size_bytes": 521,
+      "sha256": "1E1E334EDB727B53E8FBB23E717089416345EEE5C8F494881AC932334CF7E130"
+    },
+    "hybrid_configuration": {
+      "path": "D:\\ZENODO-FYP-SC\\DIVE_Final_Hybrid_Experiment\\models\\hybrid\\full_validation\\configuration.json",
+      "size_bytes": 971,
+      "sha256": "6D9176EA7BA7524C84FAE43DC45272504FC4A3426E7CFCBD67AEBC3C35D0588C"
+    },
+    "hybrid_thresholds": {
+      "path": "D:\\ZENODO-FYP-SC\\DIVE_Final_Hybrid_Experiment\\models\\hybrid\\full_validation\\thresholds.json",
+      "size_bytes": 325,
+      "sha256": "AB555A89BFF954F27DD878A8F0472D3043A43984877215DD0E63D031A9CC433F"
+    },
+    "hybrid_validation_predictions": {
+      "path": "D:\\ZENODO-FYP-SC\\DIVE_Final_Hybrid_Experiment\\models\\hybrid\\full_validation\\validation_predictions.npz",
+      "size_bytes": 214213,
+      "sha256": "83F68CEBCC7BAD94648A230DD44D0FBC368E0C821360104F23166762136C3E02"
+    },
+    "validation_selection_report": {
+      "path": "D:\\ZENODO-FYP-SC\\DIVE_Final_Hybrid_Experiment\\reports\\full_validation_model_selection.json",
+      "size_bytes": 6001,
+      "sha256": "6F43E013AAB29E401ECAB742F1F04698F97E4240D9D2BCC4FD899C7501BE83E2"
+    }
+  },
+  "reload_reports": {
+    "tfidf_lr": {
+      "probabilities_allclose": true,
+      "predictions_exact": true,
+      "maximum_absolute_probability_difference": 0.0
+    },
+    "catboost_pre": {
+      "probabilities_allclose": true,
+      "predictions_exact": true,
+      "maximum_absolute_probability_difference": 0.0
+    },
+    "lightgbm_pre": {
+      "probabilities_allclose": true,
+      "predictions_exact": true,
+      "maximum_absolute_probability_difference": 0.0
+    }
+  },
+  "checks": {
+    "all_files_present": true,
+    "known_hashes_unchanged": true,
+    "selected_pre_is_lightgbm": true,
+    "tfidf_weight_0_4": true,
+    "pre_weight_0_6": true,
+    "all_component_reloads_exact": true,
+    "selection_used_no_test": true
+  },
+  "passed": true
+}
