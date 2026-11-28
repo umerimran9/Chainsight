@@ -1,54 +1,63 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Loader2 } from "lucide-react";
+import { BatchRowAnalysis } from "@/components/app/BatchRowAnalysis";
 import { BcccCsvUpload } from "@/components/app/BcccCsvUpload";
 import { getBcccEvidence, scoreBcccHash } from "@/lib/analysis.functions";
 import { bcccQuery, type BcccEvidence, type BcccScore } from "@/lib/bccc";
+import { saveTransactionReview } from "@/lib/transaction-reviews";
 import { useModuleState } from "@/lib/module-state";
 import { PageHeader, Panel, Stat } from "@/components/app/ui-bits";
+import { TransactionEvidence } from "@/components/app/TransactionEvidence";
 import { BcccExplanation } from "@/components/app/BcccExplanation";
-import { BcccReplayDashboard } from "@/components/app/BcccReplayDashboard";
-import { LiveTransactionFeed } from "@/components/app/LiveTransactionFeed";
+import { VerifiedBcccFeed } from "@/components/app/VerifiedBcccFeed";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 export const Route = createFileRoute("/transactions")({
+  validateSearch: (search: Record<string, unknown>): { batch?: string; row?: number; fromReview?: true } => {
+    const batch = search["batch"];
+    const row = search["row"];
+    return typeof batch === "string" && batch.startsWith("batch:")
+      && typeof row === "number" && Number.isSafeInteger(row) && row > 0
+      ? { batch, row, ...(search["fromReview"] === true ? { fromReview: true as const } : {}) }
+      : {};
+  },
   head: () => ({
     meta: [
       { title: "Suspicious Transaction Detection — Chainsight" },
-      { name: "description", content: "Score BCCC transactions by hash and inspect live Ethereum transaction evidence." },
+      { name: "description", content: "Investigate Ethereum transactions by hash and inspect live on-chain evidence." },
       { property: "og:title", content: "Suspicious Transaction Detection — Chainsight" },
-      { property: "og:description", content: "Score BCCC transactions by hash and inspect live Ethereum transaction evidence." },
+      { property: "og:description", content: "Investigate Ethereum transactions by hash and inspect live on-chain evidence." },
     ],
   }),
   component: TransactionsPage,
 });
 
 function TransactionsPage() {
-  const [tab, setActiveTab] = useModuleState("transactions.tab", "replay");
-  const activeTab = ["replay", "live", "bccc", "csv"].includes(tab) ? tab : "replay";
+  const { batch, row, fromReview } = Route.useSearch();
+  const [tab, setActiveTab] = useModuleState("transactions.tab", "live");
+  const activeTab = ["live", "bccc", "csv"].includes(tab) ? tab : "live";
+
+  if (batch && row) return <BatchRowAnalysis batchId={batch} row={row} fromReview={fromReview === true} />;
 
   return (
     <div className="mx-auto max-w-7xl">
-      <PageHeader eyebrow="Module 1" title="Suspicious transaction detection" description="Replay historical BCCC transactions with the tuned Random Forest and investigate individual detections." />
+      <PageHeader eyebrow="Module 1" title="Suspicious transaction detection" description="Detect suspicious activity on Ethereum and investigate transactions flagged for security review." />
       <Panel className="mb-6">
         <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList className="h-auto flex-wrap justify-start">
-            <TabsTrigger value="replay">BCCC replay</TabsTrigger>
-            <TabsTrigger value="live">Live Ethereum evidence</TabsTrigger>
+            <TabsTrigger value="live">Live Ethereum Transactions</TabsTrigger>
             <TabsTrigger value="bccc">Transaction hash</TabsTrigger>
-            <TabsTrigger value="csv">CSV upload</TabsTrigger>
+            <TabsTrigger value="csv">CSV / JSON upload</TabsTrigger>
           </TabsList>
-          <TabsContent value="replay" className="pt-4">
-            <BcccReplayDashboard />
-          </TabsContent>
           <TabsContent value="bccc" className="pt-4">
             <BcccLookup />
           </TabsContent>
           <TabsContent value="live" className="pt-4">
-            <LiveTransactionFeed />
+            <VerifiedBcccFeed />
           </TabsContent>
           <TabsContent value="csv" className="pt-4"><BcccCsvUpload /></TabsContent>
         </Tabs>
@@ -90,14 +99,16 @@ function BcccLookup() {
       if (mode === "score") {
         const response = await scoreHash({ data: input.data });
         setScore(response.result);
+        if (response.result) void saveTransactionReview(input.data.hash, { score: response.result });
         setError(response.error);
       } else {
         const response = await getEvidence({ data: input.data });
         setEvidence(response.result);
+        if (response.result) void saveTransactionReview(input.data.hash, { evidence: response.result });
         setError(response.error);
       }
     } catch {
-      setError(mode === "score" ? "The BCCC score is unavailable." : "Live Ethereum evidence is unavailable.");
+      setError(mode === "score" ? "The transaction risk score is unavailable." : "Etherscan transaction details is unavailable.");
     } finally {
       setBusy(null);
     }
@@ -111,10 +122,10 @@ function BcccLookup() {
           <Input id="bccc-hash" className="mt-1.5 font-mono" placeholder="0x…" value={hash} onChange={(event) => changeHash(event.target.value)} disabled={busy !== null} />
         </div>
         <Button type="submit" disabled={!hash.trim() || busy !== null}>
-          {busy === "score" && <Loader2 className="h-4 w-4 animate-spin" />}Score with BCCC
+          {busy === "score" && <Loader2 className="h-4 w-4 animate-spin" />}Assess transaction risk
         </Button>
         <Button type="button" variant="outline" onClick={() => void lookup("evidence")} disabled={!hash.trim() || busy !== null}>
-          {busy === "evidence" && <Loader2 className="h-4 w-4 animate-spin" />}Inspect live evidence
+          {busy === "evidence" && <Loader2 className="h-4 w-4 animate-spin" />}View Etherscan details
         </Button>
       </form>
       <div className="flex flex-wrap gap-2">
@@ -127,39 +138,19 @@ function BcccLookup() {
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {score && (
-        <Panel title="BCCC Random Forest">
+        <Panel title="Transaction risk assessment">
           <div className="grid gap-3 sm:grid-cols-3">
-            <Stat label="Model score" value={score.score.toFixed(6)} />
+            <Stat label="Risk score" value={score.score.toFixed(6)} />
             <Stat label="Alert threshold" value={score.threshold.toFixed(6)} />
             <Stat label="Decision" value={score.alert ? "Alert" : "Below threshold"} />
           </div>
           <p className="mt-3 text-sm text-muted-foreground">
-            Scored using {score.featureCount} fields from BCCC at block {score.blockNumber}. The model ranks risk against BCCC wallet-associated labels.
+            Ethereum block {score.blockNumber} · Risk assessment from archived transaction data
           </p>
         </Panel>
       )}
       {score && <BcccExplanation explanation={score.explanation} />}
-      {evidence && (
-        <Panel title="Live Ethereum evidence">
-          <dl className="grid gap-3 text-sm sm:grid-cols-2">
-            {[
-              ["Block", evidence.blockNumber],
-              ["Gas used", evidence.features.gas_used],
-              ["From", evidence.from],
-              ["To", evidence.to ?? "Contract creation"],
-              ["Value (wei)", evidence.features.value],
-              ["Gas cost (wei)", evidence.features.total_gas_cost],
-              ["Receipt logs", evidence.logCount],
-              ["Receipt log topics", evidence.features.length_log],
-            ].map(([label, value]) => (
-              <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="break-all font-mono">{value}</dd></div>
-            ))}
-          </dl>
-          <p className="mt-3 text-sm text-muted-foreground">
-            The receipt supports {Object.values(evidence.features).filter((value) => value !== null).length} candidate inputs out of {evidence.modelFeatureCount}. Live model scoring requires the full validated feature set.
-          </p>
-        </Panel>
-      )}
+      {evidence && <TransactionEvidence evidence={evidence} />}
     </div>
   );
 }

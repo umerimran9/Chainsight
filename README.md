@@ -79,23 +79,17 @@ To validate another extractor, pass `--candidate-csv .\extracted.csv`. Include
 training units, including wei for transaction value. Missing columns count as
 unresolved inputs.
 
-### Watch live Ethereum transactions
+### Review Etherscan-verified Ethereum transactions
 
-Module 1 opens on **BCCC replay** and scores the frozen BCCC evaluation split
-(decile 9) in block and transaction position order. Use the playback controls
-and decision filter to explore the replay. Each row opens a separate analysis
-page with the saved RF threshold, TreeSHAP charts, and an English explanation.
+Module 1 opens on **Live Ethereum Transactions**. It replays the historical BCCC
+evaluation split (decile 9) in block and transaction position order. Set
+`ETHERSCAN_API_KEY` in the WebApp server environment and run the BCCC API.
+Etherscan supplies the transaction and receipt. The tuned Random Forest uses
+the 74 stored BCCC inputs for the matching hash and block.
 
-Open **Live Ethereum evidence** to watch current Ethereum activity. Set `ETHERSCAN_API_KEY` in the WebApp
-server environment and run the BCCC API. The default Ethereum mainnet feed
-processes one sample per block at two confirmations and stays within the latest
-ten confirmed blocks. Enter an address and select **Watch address** to follow its
-top-level transactions at six confirmations. The browser saves the feed cursor and
-the latest 25 rows. Select a row to inspect the transaction and export evidence.
-
-A verified receipt and matching BCCC hash and block can use the stored BCCC
-features. Other hashes show **Unscored** with their receipt evidence because the
-tuned model's 74 live inputs have yet to pass parity.
+Select a scored row to open its transaction analysis with the saved alert
+threshold, TreeSHAP charts, and an explanation. Use **Receipt** to inspect or
+export the on-chain evidence.
 
 ### Run Bybit AML locally
 
@@ -124,10 +118,14 @@ bearer credential.
 Use `--code-root` and `--dataset-root` when the Bybit workspace lives elsewhere.
 Use `--days first` for a quicker one-day demo. The API verifies the local model
 files and features the first time it looks up each day. For report generation,
-set `GEMINI_API_KEY` and `GEMINI_MODEL` in the Python server environment or pass
-`--gemini-model` with a model ID enabled for your Gemini project. The service also
-loads the `.env` next to the Bybit data directory. Trained weights, data, keys,
-and generated reports are loaded from the locations described above.
+set `GEMINI_API_KEY` in the Python server environment or in the `.env` next to
+the Bybit data directory. Reports use `gemini-3.5-flash-lite` by default and try
+`gemini-3.1-flash-lite` when the primary model fails. Override them with
+`GEMINI_MODEL` and `GEMINI_FALLBACK_MODEL`, or use `--gemini-model` and
+`--gemini-fallback-model`.
+
+The service caches validated reports in `Chainsight_reports` under the Bybit
+data directory. Use `--report-root` to point the cache at another directory.
 
 ### Run the DIVE contract scanner locally
 

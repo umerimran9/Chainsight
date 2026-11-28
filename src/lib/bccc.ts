@@ -40,14 +40,14 @@ const bcccExplanation = z.object({
     otherImpact: z.number(),
 });
 
+function explanationMatches(score: number, { baseline, drivers, otherImpact }: z.infer<typeof bcccExplanation>) {
+  const reconstructed = drivers.reduce((total, driver) => total + driver.contribution, baseline + otherImpact);
+  return Math.abs(reconstructed - score) <= 1e-8;
+}
+
 export const bcccScore = bcccScoreSummary.extend({
   explanation: bcccExplanation,
-}).refine((value) => {
-  const { baseline, drivers, otherImpact } = value.explanation;
-  const reconstructed = drivers.reduce((total, driver) => total + driver.contribution, baseline + otherImpact);
-  return value.alert === (value.score >= value.threshold)
-    && Math.abs(reconstructed - value.score) <= 1e-8;
-});
+}).refine(value => value.alert === (value.score >= value.threshold) && explanationMatches(value.score, value.explanation));
 
 export const bcccEvidence = z.object({
   hash: z.string(),
@@ -75,13 +75,14 @@ export type BcccReplayRow = z.infer<typeof bcccReplayRow>;
 export type BcccScore = z.infer<typeof bcccScore>;
 export type BcccEvidence = z.infer<typeof bcccEvidence>;
 
-export const bcccCsvLimit = 8 * 1024 * 1024;
-export const bcccCsvQuery = z.object({
-  csv: z.string().min(1).max(bcccCsvLimit),
+export const bcccBatchLimit = 8 * 1024 * 1024;
+export const bcccBatchQuery = z.object({
+  format: z.enum(["csv", "json"]),
+  text: z.string().min(1).max(bcccBatchLimit),
   explainRow: z.number().int().positive().optional(),
 });
-export const bcccCsvResult = z.object({
-  source: z.literal("bccc_csv"),
+export const bcccBatchResult = z.object({
+  source: z.enum(["bccc_csv", "bccc_json"]),
   threshold: z.number().min(0).max(1),
   featureCount: z.number().int().positive(),
   rows: z.array(z.object({
@@ -92,4 +93,23 @@ export const bcccCsvResult = z.object({
     explanation: bcccExplanation.optional(),
   })).min(1).max(5000),
 }).refine(result => result.rows.every(row => row.alert === (row.score >= result.threshold)));
-export type BcccCsvResult = z.infer<typeof bcccCsvResult>;
+export type BcccBatchResult = z.infer<typeof bcccBatchResult>;
+
+export type BcccBatchRow = BcccBatchResult["rows"][number];
+export type BcccBatchReport = Omit<BcccScore, "blockNumber" | "hash" | "source"> & {
+  row: number;
+  hash: BcccBatchRow["hash"];
+  source: BcccBatchResult["source"];
+};
+
+export function batchTransactionReport(batch: BcccBatchResult, row: BcccBatchRow): BcccBatchReport | null {
+  if (!row.explanation || !explanationMatches(row.score, row.explanation)) return null;
+  return {
+    row: row.row, hash: row.hash, score: row.score, alert: row.alert, explanation: row.explanation,
+    threshold: batch.threshold, featureCount: batch.featureCount, source: batch.source,
+  };
+}
+
+export function batchAnalysisKey(batchId: string, row: number) {
+  return ["bccc-batch-analysis", batchId, row] as const;
+}

@@ -1,40 +1,41 @@
-import { useMemo, useState, type FormEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { useState, type FormEvent } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { Download, ExternalLink, Loader2 } from "lucide-react";
-import { BybitSankey } from "@/components/app/BybitSankey";
-import { DirectionalFlowGraph, TransferTimeline, TransferTree } from "@/components/app/BybitFlowViews";
-import { downloadFile, PageHeader, Panel, RiskBadge } from "@/components/app/ui-bits";
+import { FileText, Loader2 } from "lucide-react";
+import { GeminiReport } from "@/components/app/GeminiReport";
+import { AmlEvidencePanel } from "@/components/app/AmlEvidencePanel";
+import { PageHeader, Panel, RiskBadge } from "@/components/app/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { generateAmlReport, getAmlEvidence, scoreAml } from "@/lib/analysis.functions";
-import { bybitQuery, type BybitEvidence, type BybitReport, type BybitScore, type BybitTransferQuery } from "@/lib/bybit";
-import { toCsv } from "@/lib/csv";
-import { focusSankey, transferTime } from "@/lib/bybit-flow";
+import { bybitQuery, type BybitReport, type BybitScore, type BybitTransferQuery } from "@/lib/bybit";
+import { amlTransferKey, readTransactionReview, saveAmlReview } from "@/lib/transaction-reviews";
 import { useModuleState } from "@/lib/module-state";
-import { shortAddr } from "@/lib/types";
+import { amlDemoGroups, type AmlDemo } from "@/lib/aml-demos";
 
 export const Route = createFileRoute("/aml")({
   head: () => ({ meta: [
-    { title: "Bybit AML Investigation — Chainsight" },
-    { name: "description", content: "Look up a Bybit transaction and investigate its model prediction and transfer evidence." },
+    { title: "AML Investigation — Chainsight" },
+    { name: "description", content: "Find linked Ethereum transfers and investigate suspicious fund flows." },
   ] }),
   component: AmlPage,
 });
 
+type AmlResult = BybitScore & { query: string; demoTransfer?: BybitTransferQuery };
+
 function AmlPage() {
   const score = useServerFn(scoreAml);
   const [query, setQuery] = useModuleState("aml.query", "");
-  const [result, setResult] = useModuleState<(BybitScore & { query: string }) | null>("aml.result", null);
+  const [result, setResult] = useModuleState<AmlResult | null>("aml.result", null);
   const [error, setError] = useModuleState<string | null>("aml.error", null);
   const [pending, setPending] = useModuleState("aml.pending", false);
+  const [demoId, setDemoId] = useModuleState("aml.demo", "");
+  const demo = Object.values(amlDemoGroups).flat().find(item => item.transfer.edge_id === demoId);
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  async function analyze(hash: string, demo?: AmlDemo) {
     if (pending) return;
-    const parsed = bybitQuery.safeParse({ query });
+    const parsed = bybitQuery.safeParse({ query: hash });
     setResult(null);
     if (!parsed.success) {
       setError(parsed.error.issues[0]!.message);
@@ -45,7 +46,10 @@ function AmlPage() {
     try {
       const response = await score({ data: parsed.data });
       setError(response.error);
-      if (response.result) setResult({ ...response.result, query: parsed.data.query });
+      if (response.result) {
+        void saveAmlReview(parsed.data.query, { score: response.result });
+        setResult({ ...response.result, query: parsed.data.query, ...(demo ? { demoTransfer: demo.transfer } : {}) });
+      }
     } catch {
       setError("Could not reach the Chainsight server. Try again.");
     } finally {
@@ -53,16 +57,44 @@ function AmlPage() {
     }
   }
 
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void analyze(query);
+  }
+
+  function runDemo() {
+    if (pending || !demo) return;
+    setQuery(demo.transfer.query);
+    void analyze(demo.transfer.query, demo);
+  }
+
   return (
     <div className="mx-auto max-w-7xl">
-      <PageHeader eyebrow="Module 3" title="Bybit AML investigation" description="Run the trained Bybit classifier and inspect the transfer evidence behind your investigation." />
+      <PageHeader eyebrow="Module 3" title="AML investigation" description="Trace how funds moved across addresses and review transfers flagged for investigation."
+        right={result && <Button variant="outline" asChild><Link to="/reviews" search={{ review: "aml:" + result.query }}>Open saved AML review</Link></Button>} />
       <Panel className="mb-6">
         <label htmlFor="aml-transaction-hash" className="mb-2 block text-sm font-medium">Ethereum transaction hash</label>
         <form className="flex flex-wrap gap-3" onSubmit={submit}>
-          <Input id="aml-transaction-hash" className="min-w-52 flex-1 font-mono" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="0x…" autoComplete="off" autoCapitalize="off" spellCheck={false} />
-          <Button type="submit" disabled={pending || !query.trim()}>{pending && <Loader2 className="animate-spin" />}{pending ? "Running classifier…" : "Analyze transaction"}</Button>
+          <Input id="aml-transaction-hash" className="min-w-52 flex-1 font-mono" value={query} onChange={(event) => setQuery(event.target.value)} disabled={pending} placeholder="0x…" autoComplete="off" autoCapitalize="off" spellCheck={false} />
+          <Button type="submit" disabled={pending || !query.trim()}>{pending && <Loader2 className="animate-spin" />}{pending ? "Analyzing transaction…" : "Analyze transaction"}</Button>
         </form>
-        <p className="mt-2 text-xs text-muted-foreground">Coverage is limited to configured Bybit test transfers with prepared GraphSAGE and Llama features.</p>
+        <p className="mt-2 text-xs text-muted-foreground">Analysis is available for supported Ethereum transactions.</p>
+        <div className="mt-4 space-y-2 border-t border-border pt-4">
+          <label htmlFor="aml-demo" className="block text-sm font-medium">Try an AML demo</label>
+          <div className="flex flex-wrap items-center gap-2">
+            <select id="aml-demo" value={demoId} onChange={event => setDemoId(event.target.value)} disabled={pending}
+              className="h-9 min-w-0 max-w-full rounded-md border border-input bg-background px-3 text-sm">
+              <option value="">Choose an example</option>
+              {Object.entries(amlDemoGroups).map(([group, demos]) => (
+                <optgroup key={group} label={group}>
+                  {demos.map(item => <option key={item.transfer.edge_id} value={item.transfer.edge_id}>{item.name}</option>)}
+                </optgroup>
+              ))}
+            </select>
+            <Button type="button" variant="outline" onClick={runDemo} disabled={pending || !demo}>Run demo</Button>
+          </div>
+          {demo && <p className="text-xs text-muted-foreground">{demo.description}</p>}
+        </div>
         {error && <p className="mt-3 text-sm text-destructive" role="alert">{error}</p>}
       </Panel>
       {result && <Predictions key={result.query} {...result} />}
@@ -70,40 +102,108 @@ function AmlPage() {
   );
 }
 
-function Predictions({ query, predictions, gemini_available }: BybitScore & { query: string }) {
-  const [savedSelection, setSelected] = useModuleState<BybitTransferQuery | null>("aml.selected:" + query, null);
-  const match = predictions.find((row) => row.day === savedSelection?.day && row.edge_id === savedSelection.edge_id);
-  const first = match ?? predictions.find((row) => row.pred_label === 1) ?? predictions[0];
+function Predictions({ query, predictions, gemini_available, demoTransfer }: AmlResult) {
+  const selectionKey = "aml.selected:" + query + (demoTransfer ? ":" + demoTransfer.day + ":" + demoTransfer.edge_id : "");
+  const [savedSelection, setSelected] = useModuleState<BybitTransferQuery | null>(selectionKey, null);
+  const match = predictions.find(row => row.day === savedSelection?.day && row.edge_id === savedSelection.edge_id);
+  const demoMatch = predictions.find(row => row.day === demoTransfer?.day && row.edge_id === demoTransfer.edge_id);
+  const first = match ?? demoMatch ?? predictions.find(row => row.pred_label === 1) ?? predictions[0];
   const selected = { query, day: first.day, edge_id: first.edge_id };
   return <>
-    <Panel className="mb-6" title="GraphSAGE + Llama classifier predictions">
+    <Panel className="mb-6" title="Transfer risk assessment">
       <div className="overflow-auto">
         <table className="w-full text-left text-sm">
-          <thead className="text-muted-foreground"><tr><th className="py-2">Transfer ID</th><th>Dataset day</th><th>Type</th><th>Verdict</th><th>Model score</th><th><span className="sr-only">Actions</span></th></tr></thead>
-          <tbody>{predictions.map((row) => <tr key={`${row.day}:${row.edge_id}`} className="border-t border-border">
-            <td className="py-2 font-mono">{row.edge_id}</td><td className="capitalize">{row.day}</td><td>{row.transaction_type.replaceAll("_", " ")}</td>
-            <td><RiskBadge level={row.pred_label ? "high" : "none"}>{row.pred_label ? "Flagged for review" : "Not flagged"}</RiskBadge></td>
-            <td className="font-mono">{(100 * row.prob_1).toPrecision(5)}%</td>
-            <td className="text-right"><Button size="sm" variant="outline" aria-pressed={selected.day === row.day && selected.edge_id === row.edge_id} onClick={() => setSelected({ query, day: row.day, edge_id: row.edge_id })}>Inspect</Button></td>
-          </tr>)}</tbody>
+          <thead className="text-muted-foreground"><tr><th className="py-2">Transfer ID</th><th>Type</th><th>Verdict</th><th>Risk score</th><th><span className="sr-only">Actions</span></th></tr></thead>
+          <tbody>{predictions.map(row => {
+            const transfer = { query, day: row.day, edge_id: row.edge_id };
+            const isSelected = selected.day === row.day && selected.edge_id === row.edge_id;
+            const select = () => setSelected(transfer);
+            return (
+              <tr key={row.day + ":" + row.edge_id} data-selected={isSelected} className="border-t border-border data-[selected=true]:bg-muted/35">
+                <td className="py-2 font-mono">
+                  <button type="button" aria-pressed={isSelected} aria-label={"Inspect transfer " + row.edge_id}
+                    className="text-primary underline-offset-4 hover:underline" onClick={select}>{row.edge_id}</button>
+                </td>
+                <td>{row.transaction_type.replaceAll("_", " ")}</td>
+                <td><RiskBadge level={row.pred_label ? "high" : "none"}>{row.pred_label ? "Flagged for review" : "Not flagged"}</RiskBadge></td>
+                <td className="font-mono">{(100 * row.prob_1).toPrecision(5)}%</td>
+                <td className="text-right"><ReportAction transfer={transfer} available={gemini_available} onSelect={select} /></td>
+              </tr>
+            );
+          })}</tbody>
         </table>
       </div>
-      <p className="mt-3 text-xs text-muted-foreground">Scores are the classifier’s flagged-class output. Review the supporting evidence before drawing conclusions.</p>
+      <p className="mt-3 text-xs text-muted-foreground">Use the risk score to prioritize review and check the linked transfers before drawing conclusions.</p>
+      {!gemini_available && <p className="mt-2 text-xs text-muted-foreground">Gemini reports are currently unavailable.</p>}
     </Panel>
-    <Investigation key={`${selected.day}:${selected.edge_id}`} transfer={selected} canReport={gemini_available} />
+    <Investigation key={caseKeyFor(selected)} transfer={selected} prediction={first} geminiAvailable={gemini_available} />
   </>;
 }
 
-function Investigation({ transfer, canReport }: { transfer: BybitTransferQuery; canReport: boolean }) {
-  const fetchEvidence = useServerFn(getAmlEvidence);
+function caseKeyFor(transfer: BybitTransferQuery) {
+  return ["aml.case", transfer.query, transfer.day, transfer.edge_id].join(":");
+}
+
+function useTransferReport(transfer: BybitTransferQuery) {
   const fetchReport = useServerFn(generateAmlReport);
-  const caseKey = ["aml.case", transfer.query, transfer.day, transfer.edge_id].join(":");
+  const queryClient = useQueryClient();
+  const caseKey = caseKeyFor(transfer);
   const [report, setReport] = useModuleState<BybitReport | null>(caseKey + ":report", null);
-  const [error, setError] = useModuleState<string | null>(caseKey + ":error", null);
+  const [reportError, setError] = useModuleState<string | null>(caseKey + ":error", null);
   const [pending, setPending] = useModuleState(caseKey + ":pending", false);
+
+  async function generateReport() {
+    if (pending) return null;
+    setError(null);
+    setPending(true);
+    try {
+      const response = await queryClient.fetchQuery({
+        queryKey: ["bybit-report", transfer.query, transfer.day, transfer.edge_id],
+        queryFn: () => fetchReport({ data: transfer }),
+        retry: false,
+      });
+      setError(response.error);
+      if (response.result) {
+        setReport(response.result);
+        void saveAmlReview(transfer.query, { transfer, report: response.result });
+      }
+      return response.result;
+    } catch {
+      setError("Could not reach the Chainsight server. Try again.");
+      return null;
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return { report, setReport, reportError, pending, generateReport };
+}
+
+function ReportAction({ transfer, available, onSelect }: { transfer: BybitTransferQuery; available: boolean; onSelect: () => void }) {
+  const { generateReport, pending } = useTransferReport(transfer);
+
+  return <Button size="sm" className="whitespace-nowrap" disabled={!available || pending} aria-busy={pending}
+    aria-label={"Generate Gemini report for transfer " + transfer.edge_id} onClick={() => { onSelect(); void generateReport(); }}>
+    {pending && <Loader2 aria-hidden="true" className="animate-spin" />}
+    {pending ? "Generating report…" : "Generate Gemini report"}
+  </Button>;
+}
+
+function Investigation({ transfer, prediction, geminiAvailable }: {
+  transfer: BybitTransferQuery; prediction: BybitScore["predictions"][number]; geminiAvailable: boolean;
+}) {
+  const fetchEvidence = useServerFn(getAmlEvidence);
+  const caseKey = caseKeyFor(transfer);
+  const { report, setReport, reportError, pending, generateReport } = useTransferReport(transfer);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const investigation = useQuery({
     queryKey: ["bybit-evidence", "asset-movement", transfer.query, transfer.day, transfer.edge_id],
-    queryFn: () => fetchEvidence({ data: transfer }),
+    queryFn: async () => {
+      const response = await fetchEvidence({ data: transfer });
+      if (response.result) void saveAmlReview(transfer.query, { transfer, evidence: response.result });
+      return response;
+    },
     staleTime: (query) => query.state.data?.result ? Infinity : 0,
     gcTime: Infinity,
     retry: false,
@@ -111,206 +211,48 @@ function Investigation({ transfer, canReport }: { transfer: BybitTransferQuery; 
   const evidence = investigation.data?.result;
   const evidenceError = investigation.data?.error ?? (investigation.isError ? "Could not load evidence from Chainsight." : null);
 
-  async function generateReport() {
-    if (pending) return;
-    setError(null);
-    setPending(true);
+  async function exportPdf() {
+    if (!evidence || exporting || pending) return;
+    setExporting(true);
+    setExportError(null);
     try {
-      const response = await fetchReport({ data: transfer });
-      setError(response.error);
-      if (response.result) setReport(response.result);
+      let narrative = report;
+      if (!narrative) {
+        const saved = await readTransactionReview("aml:" + transfer.query).catch(() => undefined);
+        narrative = saved?.kind === "aml"
+          ? saved.reports.find(item => amlTransferKey(item.transfer) === amlTransferKey(transfer))?.report ?? null
+          : null;
+        if (narrative) setReport(narrative);
+      }
+      if (!narrative && geminiAvailable) narrative = await generateReport();
+      const { downloadAmlInvestigation } = await import("@/lib/transaction-review-pdf");
+      await downloadAmlInvestigation({ transfer, prediction, evidence, report: narrative });
     } catch {
-      setError("Could not reach the Chainsight server. Try again.");
+      setExportError("Could not prepare the AML PDF. Try again.");
     } finally {
-      setPending(false);
+      setExporting(false);
     }
   }
 
   return <>
-    <Panel className="mb-6" title={`Transfer ${transfer.edge_id}`}>
-      <div className="flex flex-wrap gap-3">
-        {evidenceError && <Button variant="outline" onClick={() => investigation.refetch()} disabled={investigation.isFetching}>Retry evidence lookup</Button>}
-        {canReport && <Button onClick={generateReport} disabled={pending || !evidence}>Generate Gemini report</Button>}
+    {(evidenceError || reportError || exportError || investigation.isFetching) && (
+      <div className="mb-6 space-y-2 text-sm">
+        {evidenceError && (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-destructive" role="alert">{evidenceError}</p>
+            <Button size="sm" variant="outline" onClick={() => void investigation.refetch()} disabled={investigation.isFetching}>Retry evidence lookup</Button>
+          </div>
+        )}
+        {investigation.isFetching && <p className="text-muted-foreground" role="status">Loading evidence…</p>}
+        {exportError && <p className="text-destructive" role="alert">{exportError}</p>}
+        {reportError && <p className="text-destructive" role="alert">{reportError}</p>}
       </div>
-      {(pending || investigation.isFetching) && <p className="mt-2 text-sm text-muted-foreground" role="status">{pending ? "Generating report…" : "Loading evidence…"}</p>}
-      {evidence && !canReport && <p className="mt-2 text-xs text-muted-foreground">Gemini reporting becomes available when a key and model are configured on the Bybit service.</p>}
-      {(evidenceError || error) && <p className="mt-2 text-sm text-destructive" role="alert">{evidenceError || error}</p>}
-    </Panel>
+    )}
     {report && <GeminiReport report={report} />}
-    {evidence && <EvidencePanel evidence={evidence} caseKey={caseKey} />}
+    {evidence && <AmlEvidencePanel evidence={evidence} caseKey={caseKey} flagged={prediction.pred_label === 1}
+      reportAction={<Button size="sm" disabled={exporting || pending} onClick={() => void exportPdf()}>
+        {exporting ? <Loader2 className="animate-spin" aria-hidden="true" /> : <FileText aria-hidden="true" />}
+        {exporting ? "Preparing AML PDF..." : "Download AML PDF"}
+      </Button>} />}
   </>;
-}
-
-function GeminiReport({ report }: { report: BybitReport }) {
-  const { summary, observations, potential_red_flags, recommended_review } = report.analysis;
-  return <Panel className="mb-6" title="Gemini investigation report">
-    <p className="mb-3 text-xs text-muted-foreground">{report.model}</p>
-    {[summary, ...observations, ...potential_red_flags].map((finding, index) => <div className="mb-4" key={index}>
-      <h3 className="font-medium">{finding.title}</h3>
-      <p className="text-sm text-muted-foreground">{finding.description}</p>
-      <div className="flex flex-wrap gap-2 text-xs">{[...new Set(finding.evidence_ids)].map((id) => <a key={id} className="text-primary underline" href={`#${id}`}>{id}</a>)}</div>
-    </div>)}
-    <h3 className="font-medium">Review actions</h3>
-    <ul className="list-inside list-disc text-sm text-muted-foreground">{recommended_review.map((item, index) => <li key={index}>{item}</li>)}</ul>
-  </Panel>;
-}
-
-function downloadEvidence(rows: BybitEvidence["rows"]) {
-  const cells = rows.map(({ relations, bridge_destination, swap_counterpart, chain, asset_symbol, ...row }) => {
-    const fields = {
-      ...row, relations: relations.join(", "), chain: chain ?? "Ethereum", asset_symbol: asset_symbol ?? "",
-      bridge_chain: bridge_destination?.chain ?? "", bridge_asset: bridge_destination?.asset ?? "",
-      bridge_recipient: bridge_destination?.recipient ?? "", swap_asset: swap_counterpart?.asset ?? "",
-      swap_amount: swap_counterpart?.amount ?? "", swap_contract: swap_counterpart?.contract ?? "",
-    };
-    return Object.fromEntries(Object.entries(fields).map(([key, value]) => [
-      key, typeof value === "string" && /^\s*[=+\-@\t\r]/.test(value) ? "'" + value : value,
-    ]));
-  });
-  downloadFile("bybit-evidence.csv", toCsv(cells));
-}
-
-function EvidencePanel({ evidence, caseKey }: { evidence: BybitEvidence; caseKey: string }) {
-  const seed = evidence.rows.find((row) => row.relations.includes("seed"));
-  const assets = useMemo(() => [...new Set(evidence.rows.map((row) => row.asset))].sort(), [evidence.rows]);
-  const [asset, setAsset] = useModuleState(caseKey + ":asset", seed?.asset ?? assets[0] ?? "");
-  const [view, setView] = useModuleState(caseKey + ":evidence-view", "graph");
-  const [selectedId, setSelectedId] = useModuleState<string | null>(caseKey + ":selected-evidence", seed?.id ?? null);
-  const [centerId, setCenterId] = useModuleState<string | null>(caseKey + ":flow-center", null);
-  const [showAllSankey, setShowAllSankey] = useModuleState(caseKey + ":sankey-show-all", false);
-  const [sankeyReset, setSankeyReset] = useState(0);
-  const activeAsset = assets.includes(asset) ? asset : assets[0] ?? "";
-  const rows = useMemo(() => evidence.rows.filter((row) => row.asset === activeAsset), [evidence.rows, activeAsset]);
-  const selected = evidence.rows.find((row) => row.id === selectedId);
-  const anchor = rows.find((row) => row.id === centerId) ?? (seed?.asset === activeAsset ? seed : undefined) ?? rows[0];
-  const allFlow = evidence.flows.find((candidate) => candidate.asset === activeAsset);
-  const focusedFlow = useMemo(() => allFlow && seed?.asset === activeAsset ? focusSankey(allFlow, rows, seed) : null, [activeAsset, allFlow, rows, seed]);
-  const usingFullSankey = showAllSankey || !focusedFlow;
-  const flow = usingFullSankey ? allFlow : focusedFlow;
-  const canResetSankey = seed && evidence.flows.some((candidate) => candidate.links.some((link) => link.id === seed.id));
-  const viewKey = caseKey + ":asset:" + activeAsset;
-
-  function selectTransfer(id: string | null) {
-    if (id === null) {
-      setSelectedId(null);
-      return;
-    }
-    const match = evidence.rows.find((row) => row.id === id);
-    if (!match) return;
-    setSelectedId(match.id);
-    if (match.asset !== activeAsset) setAsset(match.asset);
-  }
-
-  function resetSankey() {
-    if (!seed) return;
-    setShowAllSankey(false);
-    selectTransfer(seed.id);
-    setSankeyReset((previous) => previous + 1);
-  }
-
-  const viewProps = { rows, selectedId, onSelect: selectTransfer, viewKey };
-
-  return (
-    <Panel className="mb-6" title="Bybit transfer evidence" action={
-      <Button size="sm" variant="outline" onClick={() => downloadEvidence(evidence.rows)}><Download />Export CSV</Button>
-    }>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">
-          {evidence.rows.length} transfer records. {evidence.missing_context} missing context files.{evidence.truncated && " Evidence was truncated."}
-        </p>
-        {assets.length > 0 && <label className="flex max-w-full items-center gap-2 text-sm">Asset
-          <select className="max-w-full rounded border border-border bg-background p-1" value={activeAsset} onChange={(event) => {
-            setAsset(event.target.value);
-            if (selected?.asset !== event.target.value) setSelectedId(null);
-          }}>
-            {assets.map((option) => <option key={option}>{option}</option>)}
-          </select>
-        </label>}
-      </div>
-      <Tabs value={view === "matrix" ? "graph" : view} onValueChange={setView}>
-        <TabsList className="mb-3 h-auto flex-wrap justify-start">
-          <TabsTrigger value="graph">Flow graph</TabsTrigger>
-          <TabsTrigger value="timeline">Timeline</TabsTrigger>
-          <TabsTrigger value="tree">Transfer tree</TabsTrigger>
-          <TabsTrigger value="sankey">Sankey</TabsTrigger>
-        </TabsList>
-        <TabsContent value="graph">
-          {anchor && <DirectionalFlowGraph {...viewProps} anchor={anchor} viewKey={viewKey + ":" + anchor.id} />}
-        </TabsContent>
-        <TabsContent value="timeline"><TransferTimeline {...viewProps} /></TabsContent>
-        <TabsContent value="tree">
-          {anchor && <TransferTree {...viewProps} anchor={anchor} />}
-        </TabsContent>
-        <TabsContent value="sankey">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-muted-foreground">
-              {usingFullSankey
-                ? "Showing all " + (allFlow?.links.length ?? 0) + " chartable transfers for this asset."
-                : "Showing " + focusedFlow?.links.length + " of " + allFlow?.links.length + " transfers around " + seed?.id + "."}
-              {focusedFlow && seed && <span className="ml-2 font-medium text-foreground">{seed.amount} {seed.asset}</span>}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {focusedFlow && <Button size="sm" variant="outline" onClick={() => setShowAllSankey(!usingFullSankey)}>
-                {usingFullSankey ? "Focus on transaction" : "Show all transfers"}
-              </Button>}
-              {canResetSankey && <Button size="sm" variant="outline" onClick={resetSankey}>Reset to transaction</Button>}
-            </div>
-          </div>
-          {flow ? <>
-            <BybitSankey key={viewKey + ":" + usingFullSankey + ":" + sankeyReset} flow={flow} rows={rows}
-              seedId={seed?.id} selectedId={selectedId} onSelectTransfer={selectTransfer} />
-            <p className="mt-2 text-xs text-muted-foreground">Red shows the seed. Blue is upstream, green is downstream, and purple is parallel. Amber nodes have missing context.</p>
-            {usingFullSankey && flow.mode === "events_for_cycles" && <p className="mt-1 text-xs text-muted-foreground">This view contains an address cycle. Each recorded transfer is displayed as its own band.</p>}
-          </> : <p className="text-sm text-muted-foreground">No positive transfer amounts to chart for this asset.</p>}
-        </TabsContent>
-      </Tabs>
-
-      {selected && <section aria-label="Selected evidence transfer" className="my-4 rounded-md border border-border p-3 text-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h4 className="font-semibold">Selected transfer {selected.id}</h4>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" disabled={anchor?.id === selected.id} onClick={() => setCenterId(selected.id)}>Center graph and tree here</Button>
-            {centerId && seed && <Button size="sm" variant="outline" onClick={() => {
-              setCenterId(null);
-              selectTransfer(seed.id);
-            }}>Center on seed</Button>}
-            <Button size="sm" variant="outline" asChild>
-              <a href={"#" + selected.id}>Show in evidence table</a>
-            </Button>
-            <Button size="sm" variant="outline" asChild>
-              <a href={"https://etherscan.io/tx/" + selected.hash} target="_blank" rel="noreferrer">Open in Etherscan</a>
-            </Button>
-          </div>
-        </div>
-        <dl className="mt-3 grid gap-3 md:grid-cols-2">
-          <div><dt className="text-muted-foreground">From</dt><dd className="break-all font-mono text-xs">{selected.from}</dd></div>
-          <div><dt className="text-muted-foreground">To</dt><dd className="break-all font-mono text-xs">{selected.to}</dd></div>
-          <div><dt className="text-muted-foreground">Amount</dt><dd>{selected.amount} {selected.asset}</dd></div>
-          <div><dt className="text-muted-foreground">Time</dt><dd>{transferTime(selected.timestamp)}</dd></div>
-          <div><dt className="text-muted-foreground">Recorded relation</dt><dd className="capitalize">{selected.relations.join(", ")}</dd></div>
-        </dl>
-      </section>}
-
-      <div role="region" aria-label="Transaction evidence" tabIndex={0}
-        className="my-4 max-h-[min(28rem,65vh)] overflow-auto scroll-pt-8 rounded-md border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
-        <table className="w-full min-w-[36rem] text-left text-xs">
-          <thead className="sticky top-0 z-10 bg-card text-muted-foreground">
-            <tr className="border-b border-border"><th scope="col" className="py-2">Evidence</th><th scope="col">From</th><th scope="col">To</th><th scope="col">Amount</th><th scope="col">Asset</th><th scope="col">Relation</th></tr>
-          </thead>
-          <tbody>{evidence.rows.map((row) => <tr key={row.id} id={row.id} data-selected={selected?.id === row.id}
-            className="border-t border-border target:bg-muted data-[selected=true]:bg-muted">
-            <td className="py-2 font-mono">
-              <div className="flex items-center gap-2">
-                <button type="button" aria-label={"Select evidence " + row.id} aria-pressed={selected?.id === row.id}
-                  className="text-primary underline-offset-4 hover:underline aria-pressed:font-semibold" onClick={() => selectTransfer(row.id)}>{row.id}</button>
-                <a className="text-muted-foreground hover:text-primary" aria-label={"Open " + row.id + " on Etherscan"}
-                  href={"https://etherscan.io/tx/" + row.hash} target="_blank" rel="noreferrer"><ExternalLink className="h-3 w-3" /></a>
-              </div>
-            </td>
-            <td title={row.from}>{shortAddr(row.from)}</td><td title={row.to}>{shortAddr(row.to)}</td><td>{row.amount}</td><td>{row.asset}</td><td>{row.relations.join(", ")}</td>
-          </tr>)}</tbody>
-        </table>
-      </div>
-    </Panel>
-  );
 }

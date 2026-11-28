@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AmlRouteImport } from './routes/aml'
 import { Route as ContractsRouteImport } from './routes/contracts'
+import { Route as ReviewsRouteImport } from './routes/reviews'
 import { Route as TransactionsRouteImport } from './routes/transactions'
 import { Route as TransactionsHashRouteImport } from './routes/transactions_.$hash'
 
@@ -30,6 +31,11 @@ const ContractsRoute = ContractsRouteImport.update({
   path: '/contracts',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ReviewsRoute = ReviewsRouteImport.update({
+  id: '/reviews',
+  path: '/reviews',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TransactionsRoute = TransactionsRouteImport.update({
   id: '/transactions',
   path: '/transactions',
@@ -45,6 +51,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/aml': typeof AmlRoute
   '/contracts': typeof ContractsRoute
+  '/reviews': typeof ReviewsRoute
   '/transactions': typeof TransactionsRoute
   '/transactions/$hash': typeof TransactionsHashRoute
 }
@@ -52,6 +59,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/aml': typeof AmlRoute
   '/contracts': typeof ContractsRoute
+  '/reviews': typeof ReviewsRoute
   '/transactions': typeof TransactionsRoute
   '/transactions/$hash': typeof TransactionsHashRoute
 }
@@ -60,20 +68,33 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/aml': typeof AmlRoute
   '/contracts': typeof ContractsRoute
+  '/reviews': typeof ReviewsRoute
   '/transactions': typeof TransactionsRoute
   '/transactions_/$hash': typeof TransactionsHashRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/aml' | '/contracts' | '/transactions' | '/transactions/$hash'
+    | '/'
+    | '/aml'
+    | '/contracts'
+    | '/reviews'
+    | '/transactions'
+    | '/transactions/$hash'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/aml' | '/contracts' | '/transactions' | '/transactions/$hash'
+  to:
+    | '/'
+    | '/aml'
+    | '/contracts'
+    | '/reviews'
+    | '/transactions'
+    | '/transactions/$hash'
   id:
     | '__root__'
     | '/'
     | '/aml'
     | '/contracts'
+    | '/reviews'
     | '/transactions'
     | '/transactions_/$hash'
   fileRoutesById: FileRoutesById
@@ -82,6 +103,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AmlRoute: typeof AmlRoute
   ContractsRoute: typeof ContractsRoute
+  ReviewsRoute: typeof ReviewsRoute
   TransactionsRoute: typeof TransactionsRoute
   TransactionsHashRoute: typeof TransactionsHashRoute
 }
@@ -109,6 +131,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ContractsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/reviews': {
+      id: '/reviews'
+      path: '/reviews'
+      fullPath: '/reviews'
+      preLoaderRoute: typeof ReviewsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/transactions': {
       id: '/transactions'
       path: '/transactions'
@@ -130,6 +159,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AmlRoute: AmlRoute,
   ContractsRoute: ContractsRoute,
+  ReviewsRoute: ReviewsRoute,
   TransactionsRoute: TransactionsRoute,
   TransactionsHashRoute: TransactionsHashRoute,
 }

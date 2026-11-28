@@ -1,11 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { bcccCsvQuery, bcccQuery, bcccReplayQuery } from "./bccc";
+import { bcccBatchQuery, bcccQuery, bcccReplayQuery } from "./bccc";
 import { bybitQuery, bybitTransferQuery } from "./bybit";
 import { diveQuery } from "./dive";
 import { getAddressTxs, getNextWatchedTransaction } from "./etherscan.server";
 import { watchQuery } from "./live-watch";
-import { assessLiveBccc, scoreBcccFeatureCsv, getBybitEvidence, getBybitReport, inspectBcccEvidence, scanBccc, scanContract, scoreBybit, scoreNextBcccReplay, scoreTxs } from "./models.server";
+import { getBcccReplayPosition, assessLiveBccc, scoreBcccFeatureBatch, getBybitEvidence, getBybitReport, inspectBcccEvidence, scanBccc, scanContract, scoreBybit, scoreNextBcccReplay, scoreTxs } from "./models.server";
 import type { Tx } from "./types";
 
 const addr = z.string().trim().regex(/^0x[a-fA-F0-9]{40}$/, "Enter a valid Ethereum address");
@@ -30,9 +30,9 @@ export const scoreTransactions = createServerFn({ method: "POST" })
   .inputValidator((d) => z.object({ transactions: z.array(txSchema).max(5000) }).parse(d))
   .handler(async ({ data }) => scoreTxs(data.transactions as Tx[]));
 
-export const scoreBcccCsv = createServerFn({ method: "POST" })
-  .validator((input) => bcccCsvQuery.parse(input))
-  .handler(({ data }) => scoreBcccFeatureCsv(data));
+export const scoreBcccBatch = createServerFn({ method: "POST" })
+  .validator((input) => bcccBatchQuery.parse(input))
+  .handler(({ data }) => scoreBcccFeatureBatch(data));
 
 export const nextBcccReplay = createServerFn({ method: "POST" })
   .validator((input) => bcccReplayQuery.parse(input))
@@ -45,6 +45,21 @@ export const scoreBcccHash = createServerFn({ method: "POST" })
 export const getBcccEvidence = createServerFn({ method: "POST" })
   .validator((input) => bcccQuery.parse(input))
   .handler(({ data }) => inspectBcccEvidence(data.hash));
+
+export const nextVerifiedBcccTransaction = createServerFn({ method: "POST" })
+  .validator((input) => bcccReplayQuery.parse(input))
+  .handler(async ({ data }) => {
+    const { result, error } = await getBcccReplayPosition(data.cursor);
+    if (!result) return { total: null, row: null, error: error ?? "The Ethereum transaction feed is unavailable.", canSkip: false };
+    const { entry, total } = result;
+    if (!entry) return { total, row: null, error: null, canSkip: false };
+    try {
+      const verified = await assessLiveBccc(entry.hash, entry.position);
+      return { total, row: { ...entry, ...verified }, error: null, canSkip: false };
+    } catch (error) {
+      return { total, row: null, error: error instanceof Error ? error.message : "Etherscan verification failed.", canSkip: true };
+    }
+  });
 
 export const pollLiveTransactions = createServerFn({ method: "POST" })
   .validator((input) => watchQuery.parse(input))

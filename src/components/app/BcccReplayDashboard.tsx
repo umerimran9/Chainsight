@@ -121,8 +121,8 @@ export function BcccReplayDashboard() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="font-semibold">BCCC monitoring replay</h2>
-          <p className="mt-1 max-w-xl text-sm text-muted-foreground">Historical transactions from the tuned Random Forest?s evaluation split arrive in block order.</p>
+          <h2 className="font-semibold">Historical Ethereum activity</h2>
+          <p className="mt-1 max-w-xl text-sm text-muted-foreground">Transactions appear in block order. Select an alert to inspect the activity that contributed to its risk score.</p>
         </div>
         <div className="flex flex-wrap items-end gap-2">
           <div>
@@ -141,7 +141,7 @@ export function BcccReplayDashboard() {
       </p>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Transactions scored" value={(snapshot?.cursor ?? 0).toLocaleString()} hint={snapshot?.total ? "of " + snapshot.total.toLocaleString() : "Evaluation split"} />
+        <Stat label="Transactions scored" value={(snapshot?.cursor ?? 0).toLocaleString()} hint={snapshot?.total ? "of " + snapshot.total.toLocaleString() : "BCCC transaction archive"} />
         <Stat label="Alerts" value={(snapshot?.alerts ?? 0).toLocaleString()} />
         <Stat label="Below threshold" value={((snapshot?.cursor ?? 0) - (snapshot?.alerts ?? 0)).toLocaleString()} />
         <Stat label="Alert threshold" value={rows[0]?.threshold.toFixed(6) ?? "?"} />
@@ -163,7 +163,7 @@ export function BcccReplayDashboard() {
                 <th scope="col" className="px-2 py-2 font-medium">Sequence</th>
                 <th scope="col" className="px-2 py-2 font-medium">Transaction hash</th>
                 <th scope="col" className="px-2 py-2 font-medium">Block</th>
-                <th scope="col" className="px-2 py-2 text-right font-medium">RF score</th>
+                <th scope="col" className="px-2 py-2 text-right font-medium">Risk score</th>
                 <th scope="col" className="px-2 py-2 font-medium">Decision</th>
               </tr>
             </thead>
@@ -201,13 +201,13 @@ function ReplayTableRow({ row }: { row: BcccReplayRow }) {
   );
 }
 
-function ReplayCharts({ rows, alerts, count }: { rows: BcccReplayRow[]; alerts: number; count: number }) {
+export function ReplayCharts({ rows, alerts, count }: { rows: Pick<BcccReplayRow, "score" | "sequence" | "threshold">[]; alerts: number; count: number }) {
   if (!rows.length) return null;
   const trend = rows.slice(0, 40).reverse();
   const decisions = [{ decision: "Alerts", count: alerts }, { decision: "Below threshold", count: count - alerts }];
   return (
     <div className="grid gap-3 lg:grid-cols-3">
-      <Panel title="Recent RF scores" className="lg:col-span-2">
+      <Panel title="Recent transaction risk scores" className="lg:col-span-2">
         <ResponsiveContainer width="100%" height={190}>
           <LineChart data={trend} margin={{ left: 0, right: 12, top: 12 }}>
             <CartesianGrid stroke="var(--border)" vertical={false} />
@@ -215,11 +215,11 @@ function ReplayCharts({ rows, alerts, count }: { rows: BcccReplayRow[]; alerts: 
             <YAxis domain={[0, 1]} width={34} tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} />
             <Tooltip {...tooltip} labelFormatter={(step) => "Transaction " + step} />
             <ReferenceLine y={rows[0]?.threshold ?? 0} stroke="var(--risk-high)" strokeDasharray="4 4" />
-            <Line type="linear" name="RF score" dataKey="score" stroke="var(--chart-1)" strokeWidth={2} isAnimationActive={false} />
+            <Line type="linear" name="Risk score" dataKey="score" stroke="var(--chart-1)" strokeWidth={2} isAnimationActive={false} />
           </LineChart>
         </ResponsiveContainer>
       </Panel>
-      <Panel title="Replay decisions">
+      <Panel title="Security review outcomes">
         <ResponsiveContainer width="100%" height={190}>
           <BarChart data={decisions} margin={{ left: 0, right: 8, top: 12 }}>
             <CartesianGrid stroke="var(--border)" vertical={false} />

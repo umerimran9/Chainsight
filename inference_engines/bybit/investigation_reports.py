@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import hashlib
 import html
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
 
 VERSION = 1
+LOGGER = logging.getLogger("uvicorn.error")
 DAYS = ('first', 'second', 'third')
 SAFE_FIELDS = ('index', 'hash', 'from', 'to', 'value', 'timeStamp', 'tokenSymbol',
                'tokenName', 'tokenDecimal', 'contractAddress', 'transaction_type', 'transfer_to_true',
@@ -283,7 +285,7 @@ def offline_analysis(evidence):
         'recommended_review': ['Inspect the linked transaction evidence and coverage before drawing conclusions.']}, evidence)
 
 
-def gemini_analysis(evidence, model, client=None):
+def gemini_analysis(evidence, model, client=None, *, attempts=2):
     if not model:
         raise ValueError('Set GEMINI_MODEL or pass --gemini-model using a model available to your API project')
     owned = client is None
@@ -292,12 +294,12 @@ def gemini_analysis(evidence, model, client=None):
         key = os.environ.get('GEMINI_API_KEY') or os.environ.get('GOOGLE_API_KEY')
         if not key:
             raise ValueError('Set GEMINI_API_KEY in your environment or local .env; never put it in the notebook')
-        client = genai.Client(api_key=key, http_options={'timeout': 90000, 'retry_options': {'attempts': 1}})
+        client = genai.Client(api_key=key, http_options={'timeout': 30000, 'retry_options': {'attempts': 1}})
     try:
         # Retry transient rate/service errors only. Invalid keys, model names, or JSON fail clearly.
-        for attempt in range(3):
+        for attempt in range(attempts):
             try:
-                print(f'Gemini report request {attempt + 1}/3; model={model}', flush=True)
+                print(f'Gemini report request {attempt + 1}/{attempts}; model={model}', flush=True)
                 generation = {'response_mime_type': 'application/json',
                               'response_json_schema': Analysis.model_json_schema(),
                               'temperature': 0.2, 'max_output_tokens': 4096}
@@ -311,7 +313,7 @@ def gemini_analysis(evidence, model, client=None):
                 return validate_analysis(json.loads(response.text), evidence)
             except Exception as exc:
                 code = getattr(exc, 'code', None)
-                if code not in (429, 500, 502, 503, 504) or attempt == 2:
+                if code not in (429, 500, 502, 503, 504) or attempt + 1 == attempts:
                     raise
                 time.sleep(2 ** attempt)
     finally:
@@ -319,24 +321,67 @@ def gemini_analysis(evidence, model, client=None):
             client.close()
 
 
-def report_analysis(evidence, directory, mode='offline', model=None, client=None):
+def gemini_problem(error):
+    status = getattr(error, 'code', None)
+    message = str(getattr(error, 'message', '') or '').lower()
+    invalid_key = 'api key' in message and any(word in message for word in ('not valid', 'invalid', 'expired', 'revoked', 'leaked'))
+    if status == 401 or invalid_key:
+        return 503, 'gemini_credentials'
+    if status == 429:
+        return 429, 'gemini_rate_limited'
+    if status in (408, 504) or isinstance(error, TimeoutError) or type(error).__name__ in {
+        'ConnectTimeout', 'ReadTimeout', 'WriteTimeout', 'PoolTimeout',
+    }:
+        return 504, 'gemini_timed_out'
+    return 502, 'gemini_unavailable'
+
+
+def report_analysis(evidence, directory, mode='offline', model=None, client=None, *, fallback_model=None):
     if mode not in ('offline', 'gemini'):
         raise ValueError('Choose offline or gemini report mode')
-    identity = {'version': VERSION, 'evidence': evidence, 'mode': mode, 'model': model if mode == 'gemini' else None,
+    models = tuple(dict.fromkeys(value.strip().removeprefix('models/') for value in (model, fallback_model)
+                                 if value and value.strip())) if mode == 'gemini' else (None,)
+    if not models:
+        raise ValueError('Set GEMINI_MODEL or pass --gemini-model using a model available to your API project')
+
+    identity = {'version': VERSION, 'evidence': evidence, 'mode': mode,
                 'prompt_sha256': hashlib.sha256(make_prompt(evidence).encode()).hexdigest(),
                 'schema': Analysis.model_json_schema()}
-    key = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    path = Path(directory) / f'analysis_{key}.json'
-    if path.is_file():
-        cached = json.loads(path.read_text(encoding='utf-8'))
-        analysis = validate_analysis(cached['analysis'], evidence)
-        return analysis, cached['provenance']
-    analysis = gemini_analysis(evidence, model, client) if mode == 'gemini' else offline_analysis(evidence)
-    provenance = {'mode': mode, 'model': model if mode == 'gemini' else None, 'cache_key': key,
-                  'generated_utc': datetime.now(timezone.utc).isoformat(),
-                  'citation_validation': 'IDs checked; factual interpretations still require human review'}
-    save_json(path, {'analysis': analysis, 'provenance': provenance})
-    return analysis, provenance
+    entries = []
+    for candidate in models:
+        key = hashlib.sha256(json.dumps({**identity, 'model': candidate}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        path = Path(directory) / f'analysis_{key}.json'
+        entries.append((candidate, key, path))
+        try:
+            cached = json.loads(path.read_text(encoding='utf-8'))
+            provenance = cached['provenance']
+            if provenance['model'] == candidate and provenance['mode'] == mode and provenance['cache_key'] == key:
+                return validate_analysis(cached['analysis'], evidence), provenance
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            LOGGER.warning("Ignoring unreadable AML report cache (%s)", type(error).__name__)
+
+    for index, (candidate, key, path) in enumerate(entries):
+        try:
+            analysis = (gemini_analysis(evidence, candidate, client, attempts=1 if len(entries) > 1 else 2)
+                        if mode == 'gemini' else offline_analysis(evidence))
+        except Exception as error:
+            status, problem = gemini_problem(error)
+            if index + 1 >= len(entries) or problem == 'gemini_credentials':
+                raise
+            LOGGER.warning("Gemini model %s failed (%s, %s); trying %s",
+                           candidate, type(error).__name__, status, entries[index + 1][0])
+            continue
+
+        provenance = {'mode': mode, 'model': candidate, 'cache_key': key,
+                      'generated_utc': datetime.now(timezone.utc).isoformat(),
+                      'citation_validation': 'IDs checked; factual interpretations still require human review'}
+        try:
+            save_json(path, {'analysis': analysis, 'provenance': provenance})
+        except OSError as error:
+            LOGGER.warning("Returning AML report without updating the cache (%s)", type(error).__name__)
+        return analysis, provenance
 
 
 def asset_key(row):

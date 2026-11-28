@@ -21,6 +21,8 @@ import uvicorn
 
 
 DAYS = ("first", "second", "third")
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_GEMINI_FALLBACK = "gemini-3.1-flash-lite"
 DEFAULT_WORKSPACE = Path(__file__).resolve().parent.parent / "Bybit_EC"
 BUNDLED_ENGINE = Path(__file__).resolve().parent / "inference_engines" / "bybit"
 DEFAULT_CODE = (
@@ -100,8 +102,10 @@ def evidence_row(row, asset_key):
     }
 
 
-def create_app(engine, days, report_root, gemini_model=None, api_key=None):
-    from investigation_reports import asset_key, collect_evidence, connected_sankey, report_analysis, semantic_lookup
+def create_app(engine, days, report_root, gemini_model=None, api_key=None, *, gemini_fallback_model=DEFAULT_GEMINI_FALLBACK):
+    from inference_engines.bybit.investigation_reports import (
+        asset_key, collect_evidence, connected_sankey, gemini_problem, report_analysis, semantic_lookup,
+    )
 
     app = FastAPI(title="Chainsight Bybit inference", docs_url=None, redoc_url=None, openapi_url=None)
     inference_lock = Lock()
@@ -170,15 +174,20 @@ def create_app(engine, days, report_root, gemini_model=None, api_key=None):
             raise HTTPException(503, {"code": "gemini_unconfigured"})
         result = evidence_for(request.query, request.day, request.edge_id)
         directory = report_root / request.day / request.edge_id
+        if not gemini_lock.acquire(blocking=False):
+            raise HTTPException(503, {"code": "gemini_busy"})
         try:
-            with gemini_lock:
-                directory.mkdir(parents=True, exist_ok=True)
-                # Semantic enrichment may insert keys in a different order after a restart.
-                stable_evidence = json.loads(json.dumps(result, sort_keys=True, allow_nan=False))
-                analysis, provenance = report_analysis(stable_evidence, directory, "gemini", gemini_model)
+            # Semantic enrichment may insert keys in a different order after a restart.
+            stable_evidence = json.loads(json.dumps(result, sort_keys=True, allow_nan=False))
+            analysis, provenance = report_analysis(
+                stable_evidence, directory, "gemini", gemini_model, fallback_model=gemini_fallback_model,
+            )
         except Exception as error:
-            LOGGER.warning("Gemini report failed: %s", type(error).__name__)
-            raise HTTPException(502, {"code": "gemini_unavailable"}) from None
+            status, code = gemini_problem(error)
+            LOGGER.warning("Gemini report failed: %s (%s)", type(error).__name__, code)
+            raise HTTPException(status, {"code": code}) from None
+        finally:
+            gemini_lock.release()
         return {"analysis": analysis, "model": provenance["model"]}
 
     return app
@@ -191,6 +200,8 @@ def main():
     parser.add_argument("--fusion-root", type=Path, action="append")
     parser.add_argument("--days", choices=DAYS, nargs="+", default=DAYS)
     parser.add_argument("--gemini-model", help="An available Gemini model ID for the optional report")
+    parser.add_argument("--gemini-fallback-model", help="Backup Gemini model ID for reports")
+    parser.add_argument("--report-root", type=Path, help="Directory for cached investigation reports")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
@@ -215,7 +226,11 @@ def main():
         fusion_roots.insert(0, bundled_weights)
     days = tuple(dict.fromkeys(args.days))
     engine = BybitInference(dataset, fusion_roots, dataset / "Inference_cache")
-    app = create_app(engine, days, dataset / "Chainsight_reports", args.gemini_model or os.getenv("GEMINI_MODEL"), api_key)
+    app = create_app(
+        engine, days, args.report_root or dataset / "Chainsight_reports",
+        args.gemini_model or os.getenv("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL, api_key,
+        gemini_fallback_model=args.gemini_fallback_model or os.getenv("GEMINI_FALLBACK_MODEL") or DEFAULT_GEMINI_FALLBACK,
+    )
     uvicorn.run(app, host=args.host, port=args.port, access_log=False)
 
 

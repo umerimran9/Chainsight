@@ -1,104 +1,134 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Download, Loader2, Upload } from "lucide-react";
-import { scoreBcccCsv } from "@/lib/analysis.functions";
-import { bcccCsvLimit, type BcccCsvResult, type BcccScore } from "@/lib/bccc";
-import { toCsv } from "@/lib/csv";
+import { scoreBcccBatch } from "@/lib/analysis.functions";
+import { batchAnalysisKey, batchTransactionReport, bcccBatchLimit, type BcccBatchResult } from "@/lib/bccc";
+import { saveBatchExplanation, saveBatchReview } from "@/lib/transaction-reviews";
 import { useModuleState } from "@/lib/module-state";
-import { BcccExplanation } from "./BcccExplanation";
-import { downloadFile, Panel, RiskBadge, Stat } from "./ui-bits";
+import { BatchAssessment } from "./BatchAssessment";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
+async function readUpload(files: File[]) {
+  if (files.reduce((size, file) => size + file.size, 0) > bcccBatchLimit) throw new Error("Choose up to 8 MiB of files.");
+  if (files.length > 1 && files.some(file => !/\.json$/i.test(file.name))) throw new Error("Select one CSV or a group of JSON files.");
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const parts: string[] = [];
+  for (const file of files) {
+    const raw = decoder.decode(await file.arrayBuffer());
+    if (files.length === 1) return raw;
+    const trimmed = raw.trim();
+    // Validate document boundaries, then join the original tokens to preserve numeric precision.
+    let value: unknown;
+    try { value = JSON.parse(trimmed); } catch { throw new Error(`Invalid JSON in ${file.name}.`); }
+    if (Array.isArray(value)) {
+      if (value.length) parts.push(trimmed.slice(1, -1));
+    } else if (value && typeof value === "object") parts.push(trimmed);
+    else throw new Error(`Expected a transaction object or array in ${file.name}.`);
+  }
+  return "[" + parts.join(",") + "]";
+}
+
 export function BcccCsvUpload() {
-  const score = useServerFn(scoreBcccCsv);
+  const score = useServerFn(scoreBcccBatch);
+  const client = useQueryClient();
+  const navigate = useNavigate();
   const [savedText, saveText] = useModuleState("transactions.rfCsv.text", "");
+  const [fileFormat, setFileFormat] = useModuleState<"json" | "csv" | null>("transactions.rfCsv.format", null);
   const [draft, setDraft] = useState<string | null>(null);
   const text = draft ?? savedText;
-  const [batch, setBatch] = useModuleState<BcccCsvResult | null>("transactions.rfCsv.result", null);
+  const [reviewId, setReviewId] = useModuleState<string | null>("transactions.rfCsv.reviewId", null);
+  const [batch, setBatch] = useModuleState<BcccBatchResult | null>("transactions.rfCsv.result", null);
   const [error, setError] = useModuleState<string | null>("transactions.rfCsv.error", null);
   const [busy, setBusy] = useModuleState("transactions.rfCsv.busy", false);
-  const [selected, setSelected] = useModuleState<{ row: number; explanation: BcccScore["explanation"] } | null>("transactions.rfCsv.selected", null);
   const [alertsOnly, setAlertsOnly] = useModuleState("transactions.rfCsv.alertsOnly", false);
 
   function change(value: string, editing = false) {
+    if (editing) setFileFormat(null);
     setDraft(editing ? value : null);
     saveText(value);
     setBatch(null);
     setError(null);
-    setSelected(null);
     setAlertsOnly(false);
   }
 
-  async function run(input: string, explainRow?: number) {
-    const response = await score({ data: { csv: input, ...(explainRow === undefined ? {} : { explainRow }) } });
-    if (!response.result) throw new Error(response.error || "Could not score the CSV.");
+  async function run(input: string, format: "csv" | "json", explainRow?: number, filename?: string) {
+    const response = await score({ data: { text: input, format, ...(explainRow === undefined ? {} : { explainRow }) } });
+    if (!response.result) throw new Error(response.error || "Could not score these transactions.");
     if (explainRow === undefined) {
+      const id = "batch:" + crypto.randomUUID();
+      setReviewId(id);
+      void saveBatchReview(id, response.result, filename);
       setBatch(response.result);
     } else {
       const result = response.result.rows[0];
-      if (!result?.explanation || result.row !== explainRow) throw new Error("Could not explain the selected row.");
-      setSelected({ row: result.row, explanation: result.explanation });
+      const original = batch?.rows.find(row => row.row === explainRow);
+      if (!batch || !reviewId || !result || result.row !== explainRow || !original
+        || result.hash !== original.hash || result.alert !== original.alert
+        || Math.abs(result.score - original.score) > 1e-8
+        || response.result.threshold !== batch.threshold
+        || response.result.featureCount !== batch.featureCount || response.result.source !== batch.source) {
+        throw new Error("The row no longer matches the batch assessment. Score the batch again.");
+      }
+      const report = batchTransactionReport(batch, { ...original, explanation: result.explanation });
+      if (!report) throw new Error("Could not load the analysis for the selected row.");
+      client.setQueryData(batchAnalysisKey(reviewId, explainRow), report);
+      await saveBatchExplanation(reviewId, result);
+      await navigate({ to: "/transactions", search: { batch: reviewId, row: explainRow } });
     }
   }
 
-  async function submit(file?: File, explainRow?: number) {
+  async function submit(files?: File[], explainRow?: number) {
     if (busy) return;
     setBusy(true);
     setError(null);
-    setSelected(null);
     if (explainRow === undefined) setBatch(null);
     try {
+      if (reviewId && explainRow !== undefined && client.getQueryData(batchAnalysisKey(reviewId, explainRow))) {
+        await navigate({ to: "/transactions", search: { batch: reviewId, row: explainRow } });
+        return;
+      }
       let input = text;
-      if (file) {
+      let format = fileFormat;
+      if (files?.length) {
         change("");
-        if (file.size > bcccCsvLimit) throw new Error("Choose a CSV up to 8 MiB.");
-        input = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+        input = await readUpload(files);
+        format = /\.json$/i.test(files[0]!.name) ? "json" : /\.csv$/i.test(files[0]!.name) ? "csv" : null;
+        setFileFormat(format);
         change(input);
       }
-      if (input.length > bcccCsvLimit) throw new Error("Choose a CSV up to 8 MiB.");
-      await run(input, explainRow);
+      if (new TextEncoder().encode(input).length > bcccBatchLimit) throw new Error("Choose up to 8 MiB of transaction data.");
+      const filename = files?.length === 1 ? files[0]?.name : files?.length ? files.length + " JSON files" : undefined;
+      await run(input, format ?? (/^[{\[]/.test(input.trimStart()) ? "json" : "csv"), explainRow, filename);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Unable to read or score the CSV.");
+      setError(failure instanceof Error ? failure.message : "Unable to read or score the transactions.");
     } finally {
       setBusy(false);
     }
   }
 
-  const alerts = batch?.rows.filter(row => row.alert).length ?? 0;
   return <div className="space-y-4">
-    <p className="text-sm text-muted-foreground">Use the 74 raw BCCC feature columns in the template, one transaction per row. Keep BCCC units and supply a value for every feature. Columns can be reordered. A transaction hash is optional.</p>
+    <p className="text-sm text-muted-foreground">Use the CSV template or JSON example to match the required transaction fields and units. Upload one CSV, one or more JSON files, or paste the data below. A transaction hash is optional.</p>
     <div className="flex flex-wrap items-center gap-2">
-      <Button variant="outline" asChild><a href="/bccc-rf-template.csv" download><Download />Download model template</a></Button>
-      <label className="inline-flex cursor-pointer items-center gap-2 text-sm"><Upload size={16} />Upload CSV
-        <input type="file" aria-label="Upload BCCC CSV" accept=".csv,text/csv" disabled={busy} className="max-w-56 text-xs"
-          onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void submit(file); }} />
+      <Button variant="outline" asChild><a href="/bccc-rf-template.csv" download><Download />Download CSV template</a></Button>
+      <Button variant="outline" asChild><a href="/Chainsight-BCCC-40-mixed.json" download><Download />Download 40-row JSON example</a></Button>
+      <label className="inline-flex cursor-pointer items-center gap-2 text-sm"><Upload size={16} />Upload files
+        <input type="file" aria-label="Upload CSV or JSON" multiple accept=".csv,.json,text/csv,application/json" disabled={busy} className="max-w-56 text-xs"
+          onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ""; if (files.length) void submit(files); }} />
       </label>
     </div>
-    <Textarea aria-label="BCCC feature CSV" placeholder="Or paste your CSV, including the header" rows={5}
+    <Textarea aria-label="Transaction data" placeholder="Paste a CSV with its header or a JSON transaction or array" rows={5}
       value={text} disabled={busy} onChange={event => change(event.target.value, true)} className="font-mono text-xs" />
     <div className="flex flex-wrap items-center gap-3">
-      <Button disabled={busy || !text.trim()} onClick={() => void submit()}>{busy && <Loader2 className="animate-spin" />}Score CSV with tuned RF</Button>
-      <span className="text-xs text-muted-foreground">Up to 5,000 rows · 8 MiB. The template includes two scored examples to try.</span>
+      <Button disabled={busy || !text.trim()} onClick={() => void submit()}>{busy && <Loader2 className="animate-spin" />}Score with tuned RF</Button>
+      <span className="text-xs text-muted-foreground">Up to 5,000 rows · 8 MiB. CSV and JSON use the same saved RF threshold.</span>
     </div>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {batch && <>
-      <div className="grid gap-3 sm:grid-cols-3"><Stat label="Transactions scored" value={batch.rows.length} /><Stat label="Alerts" value={alerts} />
-        <Stat label="Saved RF threshold" value={batch.threshold.toFixed(6)} /></div>
-      <Panel title="BCCC tuned Random Forest results" action={<Button variant="outline" size="sm" onClick={() =>
-        downloadFile("bccc-rf-scores.csv", toCsv(batch.rows.map(row => ({ row: row.row, hash: row.hash, score: row.score, threshold: batch.threshold, alert: row.alert }))))}><Download />Export scores</Button>}>
-        <label className="mb-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={alertsOnly} onChange={e => setAlertsOnly(e.target.checked)} />Alerts only</label>
-        <div className="max-h-96 overflow-auto"><table aria-label="RF scored CSV rows" className="w-full text-left text-sm">
-          <thead className="sticky top-0 bg-card"><tr>{["Data row", "Hash", "RF score", "Decision", "Explanation"].map(heading => <th key={heading} className="p-2">{heading}</th>)}</tr></thead>
-          <tbody>{batch.rows.filter(row => !alertsOnly || row.alert).map(row => <tr key={row.row} className="border-t border-border">
-            <td className="p-2">{row.row}</td><td className="max-w-56 truncate p-2 font-mono text-xs" title={row.hash ?? ""}>{row.hash ?? "—"}</td>
-            <td className="p-2 font-mono">{row.score.toFixed(6)}</td><td className="p-2"><RiskBadge level={row.alert ? "medium" : "none"}>{row.alert ? "Alert" : "Below threshold"}</RiskBadge></td>
-            <td><Button size="sm" variant="ghost" disabled={busy} onClick={() => void submit(undefined, row.row)}>Explain row {row.row}</Button></td>
-          </tr>)}</tbody></table>
-          {alertsOnly && !alerts && <p className="p-2 text-sm text-muted-foreground">No rows reached the alert threshold.</p>}
-        </div>
-      </Panel>
-      {selected && <section aria-label={"Explanation for row " + selected.row}><p className="mb-2 text-sm font-medium">Data row {selected.row}</p><BcccExplanation explanation={selected.explanation} /></section>}
+      <BatchAssessment batch={batch} alertsOnly={alertsOnly} setAlertsOnly={setAlertsOnly} canAnalyze busy={busy}
+        onAnalyze={(row) => void submit(undefined, row)} />
     </>}
   </div>;
 }

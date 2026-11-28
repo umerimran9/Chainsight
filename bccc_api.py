@@ -29,8 +29,27 @@ BUNDLED_ENGINE = Path(__file__).resolve().parent / "inference_engines" / "bccc"
 LOGGER = logging.getLogger("uvicorn.error")
 
 
-class CsvInputError(ValueError):
+class BatchInputError(ValueError):
     pass
+
+
+def _unique_keys(pairs):
+    record = {}
+    for key, value in pairs:
+        if key in record:
+            raise BatchInputError(f"Duplicate JSON field: {key[:100]}.")
+        record[key] = value
+    return record
+
+
+def _reject_constant(value):
+    raise BatchInputError(f"{value} is not a finite JSON number.")
+
+
+class JsonBatchQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=8_388_608)
+    explainRow: int | None = Field(default=None, ge=1, strict=True)
 
 
 class CsvQuery(BaseModel):
@@ -241,45 +260,86 @@ class BcccModel:
 
 
     def score_csv(self, text, explain_row=None):
-        # Preserve the raw text until the same fitted transformer used for hash lookup runs.
-        from bccc_preprocessing import BINARY, RAW_LOG_SOURCE, numeric_parse
-
         reader = csv.reader(StringIO(text.lstrip("\ufeff"), newline=""), strict=True)
         header = [cell.strip() for cell in next(reader, [])]
         if not header or any(not name for name in header) or len(set(header)) != len(header):
-            raise CsvInputError("Use a nonempty header with unique column names.")
+            raise BatchInputError("Use a nonempty header with unique column names.")
         missing = [field for field in self.features if field not in header]
         if missing:
-            raise CsvInputError("Missing BCCC feature columns: " + ", ".join(missing) + ". Download the template.")
-        indices = [header.index(field) for field in self.features]
-        hash_index = header.index("hash") if "hash" in header else None
+            raise BatchInputError("Missing BCCC feature columns: " + ", ".join(missing) + ". Download the template.")
+        def records():
+            number = 0
+            for record in reader:
+                if not record:
+                    continue
+                number += 1
+                if len(record) != len(header):
+                    raise BatchInputError(f"Data row {number}: expected {len(header)} columns, found {len(record)}.")
+                yield dict(zip(header, record))
+
+        return self.score_records(records(), explain_row, "bccc_csv")
+
+    def score_json(self, text, explain_row=None):
+        try:
+            data = json.loads(text.lstrip("\ufeff"), parse_int=str, parse_float=str,
+                              parse_constant=_reject_constant, object_pairs_hook=_unique_keys)
+        except json.JSONDecodeError as error:
+            raise BatchInputError(f"Invalid JSON at line {error.lineno}, column {error.colno}: {error.msg}.") from error
+        except RecursionError as error:
+            raise BatchInputError("JSON nesting is too deep for a transaction record.") from error
+        if isinstance(data, dict):
+            data = [data]
+        if not isinstance(data, list):
+            raise BatchInputError("Use one transaction object or an array of transaction objects.")
+
+        def records():
+            for number, item in enumerate(data, 1):
+                if not isinstance(item, dict):
+                    raise BatchInputError(f"Data row {number}: expected a transaction object.")
+                missing = [key for key in self.features if key not in item]
+                if missing:
+                    raise BatchInputError(f"Data row {number}: missing BCCC features: " + ", ".join(missing))
+                yield item
+
+        return self.score_records(records(), explain_row, "bccc_json")
+
+    def score_records(self, items, explain_row, source):
+        from bccc_preprocessing import BINARY, RAW_LOG_SOURCE, numeric_parse
+
         records, hashes = [], []
-        for record in reader:
-            if not record:
-                continue
-            number = len(records) + 1
+        for number, item in enumerate(items, 1):
             if number > 5000:
-                raise CsvInputError("A batch can contain up to 5,000 transactions.")
-            if len(record) != len(header):
-                raise CsvInputError(f"Data row {number}: expected {len(header)} columns, found {len(record)}.")
-            tx_hash = record[hash_index].strip().lower() if hash_index is not None else ""
+                raise BatchInputError("A batch can contain up to 5,000 transactions.")
+            tx_hash = item.get("hash")
+            if tx_hash is None:
+                tx_hash = ""
+            if not isinstance(tx_hash, str):
+                raise BatchInputError(f"Data row {number}: invalid transaction hash.")
+            tx_hash = tx_hash.strip().lower()
             if tx_hash and not re.fullmatch(HASH_PATTERN, tx_hash):
-                raise CsvInputError(f"Data row {number}: invalid transaction hash.")
-            row = [record[i].strip() for i in indices]
-            for field, raw in zip(self.features, row):
+                raise BatchInputError(f"Data row {number}: invalid transaction hash.")
+            row = []
+            for field in self.features:
+                raw = item[field]
+                if isinstance(raw, bool):
+                    raw = "true" if raw else "false"
+                if not isinstance(raw, str):
+                    raise BatchInputError(f"Data row {number}, {field}: enter a finite BCCC feature value.")
+                raw = raw.strip()
+                row.append(raw)
                 status, value = numeric_parse(raw, field)
                 if status != "finite":
-                    raise CsvInputError(f"Data row {number}, {field}: enter a finite BCCC feature value.")
+                    raise BatchInputError(f"Data row {number}, {field}: enter a finite BCCC feature value.")
                 if field in BINARY and value not in (0, 1):
-                    raise CsvInputError(f"Data row {number}, {field}: use 0 or 1 (or true/false).")
+                    raise BatchInputError(f"Data row {number}, {field}: use 0 or 1 (or true/false).")
                 if field == RAW_LOG_SOURCE and value < 0:
-                    raise CsvInputError(f"Data row {number}, {field}: amount must be nonnegative.")
+                    raise BatchInputError(f"Data row {number}, {field}: amount must be nonnegative.")
             records.append(row)
             hashes.append(tx_hash or None)
         if not records:
-            raise CsvInputError("Add at least one transaction below the header.")
+            raise BatchInputError("Include at least one transaction in the batch.")
         if explain_row is not None and explain_row > len(records):
-            raise CsvInputError("The selected row is outside this file.")
+            raise BatchInputError("The selected row is outside this file.")
         frame = pd.DataFrame(records, columns=self.features, index=range(1, len(records) + 1))
         if explain_row is not None:
             frame = frame.loc[[explain_row]]
@@ -289,26 +349,40 @@ class BcccModel:
             try:
                 inputs, scores = self.predict_frame(chunk)
             except (ValueError, OverflowError, ArithmeticError) as error:
-                raise CsvInputError(f"Data rows {chunk.index[0]}–{chunk.index[-1]} contain values outside the model's numeric range.") from error
+                raise BatchInputError(f"Data rows {chunk.index[0]}–{chunk.index[-1]} contain values outside the model's numeric range.") from error
             for i, number in enumerate(chunk.index):
                 score = float(scores[i])
                 entry = {"row": int(number), "hash": hashes[number - 1], "score": score, "alert": score >= self.threshold}
                 if explain_row is not None:
                     entry["explanation"] = self.explain(inputs[i:i + 1], score)
                 results.append(entry)
-        return {"source": "bccc_csv", "threshold": self.threshold, "featureCount": len(self.features), "rows": results}
+        return {"source": source, "threshold": self.threshold, "featureCount": len(self.features), "rows": results}
 
-    def replay_at(self, cursor):
+    def replay_position(self, cursor):
         total = len(self.rows.replay)
         if cursor >= total:
-            return {"total": total, "nextCursor": total, "row": None}
+            return {"total": total, "entry": None}
         block, transaction_index, key = self.rows.replay[cursor]
-        row = self.score("0x" + key.hex())
-        if row is None or int(row["blockNumber"]) != block:
+        return {
+            "total": total,
+            "entry": {
+                "hash": "0x" + key.hex(),
+                "position": {"blockNumber": block, "transactionIndex": transaction_index},
+            },
+        }
+
+    def replay_at(self, cursor):
+        result = self.replay_position(cursor)
+        total, entry = result["total"], result["entry"]
+        if entry is None:
+            return {"total": total, "nextCursor": total, "row": None}
+        row = self.score(entry["hash"])
+        if row is None or int(row["blockNumber"]) != entry["position"]["blockNumber"]:
             raise RuntimeError("BCCC replay index does not match its scored row")
         return {
-            "total": total, "nextCursor": cursor + 1,
-            "row": {**row, "sequence": cursor + 1, "transactionIndex": transaction_index},
+            "total": total,
+            "nextCursor": cursor + 1,
+            "row": {**row, "sequence": cursor + 1, "transactionIndex": entry["position"]["transactionIndex"]},
         }
 
 
@@ -336,11 +410,25 @@ def create_app(model, api_key=None):
     def score_csv(request: CsvQuery):
         try:
             return model.score_csv(request.csv, request.explainRow)
-        except (CsvInputError, csv.Error) as error:
+        except (BatchInputError, csv.Error) as error:
             raise HTTPException(422, {"code": "invalid_bccc_csv", "message": str(error)}) from None
         except Exception:
             LOGGER.exception("BCCC CSV inference failed")
             raise HTTPException(503, {"code": "bccc_unavailable"}) from None
+
+    @app.post("/score/bccc/json", dependencies=[Depends(authorize)])
+    def score_json(request: JsonBatchQuery):
+        try:
+            return model.score_json(request.text, request.explainRow)
+        except BatchInputError as error:
+            raise HTTPException(422, {"code": "invalid_bccc_json", "message": str(error)}) from None
+        except Exception:
+            LOGGER.exception("BCCC JSON inference failed")
+            raise HTTPException(503, {"code": "bccc_unavailable"}) from None
+
+    @app.post("/replay/bccc/position", dependencies=[Depends(authorize)])
+    def replay_position(request: ReplayQuery):
+        return model.replay_position(request.cursor)
 
     @app.post("/replay/bccc", dependencies=[Depends(authorize)])
     def replay(request: ReplayQuery):

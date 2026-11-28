@@ -35,6 +35,41 @@ export function groupByCounterparty(rows: FlowTransfer[], direction: FlowDirecti
   return [...groups].map(([address, transfers]) => ({ address, transfers }));
 }
 
+export function groupDirectionalTransfers(rows: FlowTransfer[], anchor: FlowTransfer) {
+  const incoming = relatedTransfers(rows, anchor, "incoming");
+  const outgoing = relatedTransfers(rows, anchor, "outgoing");
+  const incomingIds = new Set(incoming.map(row => row.id));
+  const outgoingIds = new Set(outgoing.map(row => row.id));
+  const useRecordedRelations = anchor.relations.includes("seed");
+  // Equal-time return transfers can match both branches. The seed's recorded relation can disambiguate them.
+  const recordedAs = (row: FlowTransfer, relation: "upstream" | "downstream", other: "upstream" | "downstream") =>
+    useRecordedRelations && row.relations.includes(relation) && !row.relations.includes(other);
+  return {
+    upstream: groupByCounterparty(incoming.filter(row => !outgoingIds.has(row.id) || recordedAs(row, "upstream", "downstream")), "incoming"),
+    downstream: groupByCounterparty(outgoing.filter(row => !incomingIds.has(row.id) || recordedAs(row, "downstream", "upstream")), "outgoing"),
+  };
+}
+
+export function walletConnectionKey(from: string, to: string) {
+  return from + ">" + to;
+}
+
+export function walletConnections(rows: FlowTransfer[]) {
+  const connections = new Map<string, { id: string; from: string; to: string; transfers: FlowTransfer[] }>();
+  const seen = new Set<string>();
+  for (const row of chronological(rows)) {
+    const from = row.from.trim().toLowerCase();
+    const to = row.to.trim().toLowerCase();
+    if (!from || !to || seen.has(row.id)) continue;
+    seen.add(row.id);
+    const id = walletConnectionKey(from, to);
+    const existing = connections.get(id);
+    if (existing) existing.transfers.push(row);
+    else connections.set(id, { id, from, to, transfers: [row] });
+  }
+  return [...connections.values()];
+}
+
 export function transferTime(timestamp: number) {
   const date = new Date(timestamp * 1000);
   return Number.isFinite(date.getTime()) ? date.toLocaleString() : "Time unavailable";

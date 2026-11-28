@@ -46,7 +46,7 @@ it("rejects incomplete or inconsistent model responses", async () => {
 
 it("returns a coverage error for a source outside DIVE and asks for the filename on ambiguous matches", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ detail: { code: "outside_dive" } }, { status: 404 })));
-  expect(await scanContract(input)).toMatchObject({ result: null, error: expect.stringContaining("retained DIVE contract") });
+  expect(await scanContract(input)).toMatchObject({ result: null, error: expect.stringContaining("outside the scanner’s coverage") });
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ detail: { code: "ambiguous_dive" } }, { status: 409 })));
-  expect(await scanContract(input)).toMatchObject({ result: null, error: expect.stringContaining("numerically named") });
+  expect(await scanContract(input)).toMatchObject({ result: null, error: expect.stringContaining("numeric filename") });
 });

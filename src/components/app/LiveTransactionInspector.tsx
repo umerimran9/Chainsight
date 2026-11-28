@@ -5,11 +5,12 @@ import { downloadFile, RiskBadge } from "@/components/app/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { LiveWatchRow } from "@/lib/live-watch";
+import { bcccRiskSignals, describeBcccRisk } from "@/lib/bccc-explanation";
 
 const reasons = {
-  outside_bccc: "The required live inputs for the tuned RF are still unverified.",
-  ambiguous_bccc: "BCCC contains conflicting feature rows for this hash.",
-  bccc_block_mismatch: "The receipt block differs from the BCCC reference row.",
+  outside_bccc: "This transaction is outside the available risk scoring coverage.",
+  ambiguous_bccc: "Conflicting transaction records prevented a risk assessment.",
+  bccc_block_mismatch: "The receipt and archived transaction record show different block numbers.",
 };
 
 const executionLabels = { success: "Succeeded", reverted: "Reverted", unknown: "Unavailable" };
@@ -27,7 +28,7 @@ export function LiveScoreBadge({ row }: { row: LiveWatchRow }) {
 
 export function LiveTransactionInspector({
   row, onClose, onWatchAddress,
-}: { row: LiveWatchRow | null; onClose: () => void; onWatchAddress: (address: string) => void }) {
+}: { row: LiveWatchRow | null; onClose: () => void; onWatchAddress?: ((address: string) => void) | undefined }) {
   async function copyHash(hash: string) {
     try {
       await navigator.clipboard.writeText(hash);
@@ -59,7 +60,7 @@ export function LiveTransactionInspector({
               JSON.stringify(row, null, 2),
               "application/json",
             )}>
-              <Download aria-hidden="true" />Download evidence
+              <Download aria-hidden="true" />Download transaction summary
             </Button>
           </div>
           <div className="mt-5">
@@ -71,7 +72,7 @@ export function LiveTransactionInspector({
   );
 }
 
-function ReceiptDetails({ row, onWatchAddress }: { row: LiveWatchRow; onWatchAddress: (address: string) => void }) {
+function ReceiptDetails({ row, onWatchAddress }: { row: LiveWatchRow; onWatchAddress?: ((address: string) => void) | undefined }) {
   const { assessment, position, timestamp } = row;
   const { evidence } = assessment;
   const fields = [
@@ -92,12 +93,12 @@ function ReceiptDetails({ row, onWatchAddress }: { row: LiveWatchRow; onWatchAdd
         <div>
           <p className="mb-1 text-muted-foreground">From</p>
           <p className="break-all font-mono">{evidence.from}</p>
-          <Button className="mt-2" size="sm" variant="outline" onClick={() => onWatchAddress(evidence.from)}>Watch sender</Button>
+          {onWatchAddress && <Button className="mt-2" size="sm" variant="outline" onClick={() => onWatchAddress(evidence.from)}>Watch sender</Button>}
         </div>
         <div>
           <p className="mb-1 text-muted-foreground">To</p>
           <p className="break-all font-mono">{evidence.to ?? "Contract creation"}</p>
-          {evidence.to && <Button className="mt-2" size="sm" variant="outline" onClick={() => onWatchAddress(evidence.to!)}>Watch recipient</Button>}
+          {onWatchAddress && evidence.to && <Button className="mt-2" size="sm" variant="outline" onClick={() => onWatchAddress(evidence.to!)}>Watch recipient</Button>}
         </div>
       </div>
       <dl className="grid grid-cols-2 gap-3 border-y border-border py-4 text-sm">
@@ -107,19 +108,22 @@ function ReceiptDetails({ row, onWatchAddress }: { row: LiveWatchRow; onWatchAdd
       </dl>
       <section>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">Tuned Random Forest</h3>
+          <h3 className="text-sm font-semibold">Security assessment</h3>
           <LiveScoreBadge row={row} />
         </div>
         {assessment.status === "scored" ? (
           <div className="mt-3 space-y-3">
             <p className="text-sm text-muted-foreground">
-              Stored BCCC features produced score {assessment.score.score.toFixed(6)} at threshold {assessment.score.threshold.toFixed(6)}.
+              {describeBcccRisk(bcccRiskSignals(assessment.score.explanation), assessment.score.alert)}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              Risk score {assessment.score.score.toFixed(6)} · Alert threshold {assessment.score.threshold.toFixed(6)}
             </p>
             <BcccExplanation explanation={assessment.score.explanation} />
           </div>
         ) : (
           <p className="mt-2 text-sm text-muted-foreground">
-            {reasons[assessment.reason]} The receipt supplied {Object.values(evidence.features).filter((value) => value !== null).length} of {evidence.modelFeatureCount} candidate inputs.
+            {reasons[assessment.reason]}
           </p>
         )}
       </section>

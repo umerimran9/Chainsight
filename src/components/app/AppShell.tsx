@@ -1,5 +1,5 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Activity, FileCode2, LayoutGrid, Network } from "lucide-react";
+import { Activity, FileCode2, FolderOpen, LayoutGrid, Network } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 import { bcccQuery } from "@/lib/bccc";
 import { useModuleState } from "@/lib/module-state";
@@ -9,6 +9,7 @@ const NAV = [
   { to: "/transactions", label: "Suspicious Transactions", icon: Activity },
   { to: "/contracts", label: "Contract Vulnerabilities", icon: FileCode2 },
   { to: "/aml", label: "Anti-Money Laundering", icon: Network },
+  { to: "/reviews", label: "Analysis Reviews", icon: FolderOpen },
 ] as const;
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -50,7 +51,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
         </nav>
         <div className="hidden px-5 pt-8 text-xs leading-relaxed text-muted-foreground lg:block">
-          Ethereum mainnet · Etherscan and Bybit data
+          Ethereum mainnet
         </div>
       </aside>
       <main className="min-w-0 flex-1 px-5 py-8 lg:px-10">{children}</main>

@@ -52,6 +52,11 @@ describe("Bybit AML bridge", () => {
     await expect(scoreBybit({ query: hash })).resolves.toEqual({ error: expect.stringContaining("unavailable"), result: null });
   });
 
+  it("reports a Gemini deadline separately from an unavailable AML engine", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ detail: { code: "gemini_timed_out" } }, { status: 504 })));
+    await expect(getBybitReport(transfer)).resolves.toEqual({ error: expect.stringContaining("Gemini timed out"), result: null });
+  });
+
   it("requests the selected transfer's evidence and surfaces Gemini errors separately", async () => {
     const evidence = {
       rows: [], missing_context: 2, truncated: false, limitations: [], focused_flows: null,

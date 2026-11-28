@@ -15,9 +15,9 @@ export const Route = createFileRoute("/")({
 });
 
 const MODULES = [
-  { to: "/transactions", icon: Activity, title: "Suspicious Transactions", text: "Review BCCC transactions, inspect live Ethereum evidence, or score a batch of RF features from a CSV.", points: ["BCCC transaction replay", "CSV batch scoring", "Per-feature explanations"] },
-  { to: "/contracts", icon: FileCode2, title: "Contract Vulnerabilities", text: "Upload or paste original DIVE Solidity and review predictions from the frozen hybrid model.", points: ["8-label classification", "Frozen decision thresholds", "JSON and CSV exports"] },
-  { to: "/aml", icon: Network, title: "Anti-Money Laundering", text: "Score an Ethereum transaction hash covered by the Bybit dataset. Inspect linked transfer evidence and generate a Gemini report.", points: ["Bybit GraphSAGE classifier", "Transfer evidence", "Gemini reports"] },
+  { to: "/transactions", icon: Activity, title: "Suspicious Transactions", text: "Investigate suspicious Ethereum activity, look up a transaction hash, or review transactions in a CSV or JSON file.", points: ["Etherscan-verified feed", "CSV / JSON batch scoring", "Risk signals"] },
+  { to: "/contracts", icon: FileCode2, title: "Contract Vulnerabilities", text: "Review supported Solidity contracts for weaknesses and inspect flagged code patterns.", points: ["Eight security checks", "Highlighted source code", "JSON and CSV exports"] },
+  { to: "/aml", icon: Network, title: "Anti-Money Laundering", text: "Trace linked Ethereum transfers, review suspicious activity, and generate an investigation report.", points: ["Fund flow analysis", "Transfer evidence", "Gemini reports"] },
 ] as const;
 
 function Index() {

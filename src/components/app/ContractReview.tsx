@@ -1,13 +1,12 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Bar, BarChart, Cell, PolarAngleAxis, PolarGrid, PolarRadiusAxis, Radar, RadarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { reviewSource } from "@/lib/contract-source-review";
-import { ChevronDown, Copy, Download, FileJson } from "lucide-react";
+import { ChevronDown, Copy, Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { downloadFile, Panel, RiskBadge } from "@/components/app/ui-bits";
+import { Panel, RiskBadge } from "@/components/app/ui-bits";
 import { diveLabel, type DiveReport } from "@/lib/dive";
 import { useModuleState } from "@/lib/module-state";
-import { toCsv } from "@/lib/csv";
 
 type Label = DiveReport["predictions"][number]["label"];
 const checkNames: Record<Label, string> = {
@@ -67,12 +66,12 @@ const colorFor = (score: number) => {
   return level === "none" ? "var(--muted-foreground)" : `var(--risk-${level})`;
 };
 
-export function ContractReview({ report, source, filename }: { report: DiveReport; source: string; filename: string | null }) {
+export function ContractReview({ report, source, filename, scannedAt }: { report: DiveReport; source: string; filename: string | null; scannedAt: number | undefined }) {
+  const [exporting, setExporting] = useState(false);
   const rows = [...report.predictions].sort((a, b) => Number(b.detected) - Number(a.detected) || b.hybrid_probability - a.hybrid_probability);
   const flagged = rows.filter(row => row.detected);
   const stateKey = "contracts.review." + report.contract_id;
   const [expanded, setExpanded] = useModuleState<Label | null>(stateKey + ".expanded", rows[0]?.label ?? null);
-  const [reviewed, setReviewed] = useModuleState<Label[]>(stateKey + ".reviewed", []);
   const highest = Math.max(...rows.map(row => row.hybrid_probability));
   const analysis = useMemo(() => reviewSource(source, report.predictions.filter(row => row.detected).map(row => row.label)), [source, report]);
   const { listing } = analysis;
@@ -102,9 +101,9 @@ export function ContractReview({ report, source, filename }: { report: DiveRepor
   }
   const stats = [["Lines", listing.length], ["Function declarations", analysis.functions], ["Low-level calls & sends", analysis.calls], ["Payable functions", analysis.payable], ["Compiler pragma", analysis.compiler]] as const;
   const [minimum, setMinimum] = useModuleState(stateKey + ".minimum", 0);
-  const [technical, setTechnical] = useModuleState(stateKey + ".technical", false);
   const visible = rows.filter(row => 100 * row.hybrid_probability >= minimum);
-  const samples = expanded ? listing.filter(line => line.cues.some(cue => cue.label === expanded)).slice(0, 3) : [];
+  const sourceMatches = (label: Label) => listing.filter(line => line.cues.some(cue => cue.label === label)).slice(0, 3);
+  const samples = expanded ? sourceMatches(expanded) : [];
   const axisLabels: Record<Label, string> = { Reentrancy: "Reentrancy", "Access Control": "Permissions", Arithmetic: "Arithmetic", "Unchecked Return Values": "Returns", DoS: "Availability", "Bad Randomness": "Randomness", "Front Running": "Ordering", "Time manipulation": "Timing" };
   const chart = report.predictions.map(row => ({ label: row.label, axis: axisLabels[row.label], score: 100 * row.hybrid_probability }));
   const orderedChart = [...chart].sort((a,b) => b.score - a.score);
@@ -113,62 +112,89 @@ export function ContractReview({ report, source, filename }: { report: DiveRepor
             <circle cx="50" cy="50" r="44" fill="none" stroke="var(--muted)" strokeWidth="8" />
             <circle cx="50" cy="50" r="44" fill="none" pathLength="100" strokeDasharray={`${highest * 100} 100`} strokeLinecap="round" stroke={colorFor(highest)} strokeWidth="8" />
           </svg>
-          <div><p className="text-xs text-muted-foreground">Highest model score</p><p className="font-mono text-3xl">{Math.round(highest * 100)}<span className="ml-1 text-sm text-muted-foreground">/ 100</span></p>
+          <div><p className="text-xs text-muted-foreground">Highest check score</p><p className="font-mono text-3xl">{Math.round(highest * 100)}<span className="ml-1 text-sm text-muted-foreground">/ 100</span></p>
             <RiskBadge level={flagged.length ? "high" : "none"}>{flagged.length ? "Review required" : "Below thresholds"}</RiskBadge></div>
         </div>);
   const summary = [filename || "Submitted Solidity contract", flagged.length + " of 8 checks flagged for review",
     ...flagged.map(row => checkNames[row.label] + " (" + pct(row.hybrid_probability) + "). " + reviewGuidance[row.label].review)].join("\n");
-  const csv = rows.map(row => ({ ...row, check: checkNames[row.label], review_step: reviewGuidance[row.label].review, reviewed: reviewed.includes(row.label) }));
+  async function exportReport() {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const { downloadContractSecurityReport } = await import("@/lib/contract-security-report");
+      await downloadContractSecurityReport({
+        filename,
+        scannedAt,
+        lines: listing.length,
+        compiler: analysis.compiler,
+        checks: rows.map(row => ({
+          name: checkNames[row.label],
+          category: diveLabel(row.label),
+          score: row.hybrid_probability,
+          threshold: row.threshold,
+          flagged: row.detected,
+          ...reviewGuidance[row.label],
+          excerpts: row.detected ? sourceMatches(row.label).map(line => ({
+            number: line.number,
+            text: line.text,
+            caption: line.cues.find(cue => cue.label === row.label)!.caption,
+          })) : [],
+        })),
+      });
+    } catch {
+      toast.error("Could not generate the PDF report. Try again.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <div className="text-foreground">
-      <p className="mb-6 rounded-md border border-border bg-muted px-4 py-2 text-xs text-muted-foreground">
-        Scored by the DIVE hybrid model. Each of the eight safety checks has its own review threshold.
-        {report.unknown_pre_categories.length > 0 && " Some source attributes were unrecognized during scoring."}
-      </p>
-      <div className="mb-5 flex flex-wrap items-center gap-6">
-        {dial}
-        <p className="text-sm text-muted-foreground"><strong className="text-foreground">{flagged.length} of 8 issue types</strong> flagged for review · {listing.length} source lines</p>
+      {report.unknown_pre_categories.length > 0 && (
+        <p className="mb-6 rounded-md border border-border bg-muted px-4 py-2 text-xs text-muted-foreground">
+          Some source attributes could not be assessed.
+        </p>
+      )}
+    <section aria-label="Contract details and charts" className="mb-6 space-y-6">
+      <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-[auto_repeat(5,minmax(0,1fr))]">
+        <Panel>
+          {dial}
+          <p className="mt-2 text-xs text-muted-foreground">{flagged.length} of {rows.length} checks flagged for review</p>
+        </Panel>
+        {stats.map(([label, value]) => <div key={label} className="min-w-0 rounded-lg border border-border bg-card p-4 shadow-soft">
+          <div className="text-xs text-muted-foreground">{label}</div><div className="mt-2 break-words font-mono text-xl">{value}</div>
+        </div>)}
       </div>
-    <details className="mb-6 border-y border-border py-4" open={technical} onToggle={event => setTechnical(event.currentTarget.open)}>
-      <summary className="cursor-pointer text-sm font-medium text-primary">Detailed charts &amp; technical information</summary>
-      {technical && <div className="mt-5 space-y-6">
-        <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-[auto_repeat(5,minmax(0,1fr))]">
-          <Panel>{dial}</Panel>
-          {stats.map(([label, value]) => <div key={label} className="min-w-0 rounded-lg border border-border bg-card p-4 shadow-soft">
-            <div className="text-xs text-muted-foreground">{label}</div><div className="mt-2 break-words font-mono text-xl">{value}</div>
-          </div>)}
-        </div>
-        <div className="grid gap-5 xl:grid-cols-3">
-          <Panel title="Security check overview" className="min-w-0">
-            <ResponsiveContainer width="100%" height={252}><RadarChart data={chart} outerRadius="55%">
-              <PolarGrid stroke="var(--border)" /><PolarAngleAxis dataKey="axis" tick={{ fontSize: 9, fill: "var(--muted-foreground)" }} />
-              <PolarRadiusAxis domain={[0,100]} tick={false} axisLine={false} />
-              <Radar dataKey="score" name="Model score" stroke="var(--primary)" fill="var(--primary)" fillOpacity={0.17} />
-              <Tooltip formatter={value => Number(value).toFixed(2) + "%"} />
-            </RadarChart></ResponsiveContainer>
-          </Panel>
-          <Panel title="Model score for each issue" className="min-w-0">
-            <ResponsiveContainer width="100%" height={252}><BarChart data={orderedChart} layout="vertical" margin={{ left: 0, right: 8 }}>
-              <XAxis type="number" domain={[0,100]} ticks={[0,25,50,75,100]} tick={{ fontSize: 10 }} />
-              <YAxis dataKey="axis" type="category" width={76} tick={{ fontSize: 10 }} />
-              <Tooltip formatter={value => Number(value).toFixed(2) + "%"} /><Bar dataKey="score" name="Model score" radius={[0,3,3,0]}>
-                {orderedChart.map(item => <Cell key={item.label} fill={colorFor(item.score / 100)} />)}
-              </Bar>
-            </BarChart></ResponsiveContainer>
-          </Panel>
-          <Panel title="Score breakdown"><div className="space-y-3">{bands.map(band => {
-            const count = rows.filter(row => bandFor(row.hybrid_probability) === band).length;
-            return <div key={band.name} title={band.name + " band starts at " + Math.round(band.min * 100) + "%"} className="grid grid-cols-[5rem_1fr_1rem] items-center gap-2 text-sm">
-              <span><RiskBadge level={band.level}>{band.name}</RiskBadge></span>
-              <div className="h-2 rounded bg-muted"><div className="h-full rounded" style={{ width: `${100 * count / rows.length}%`, backgroundColor: colorFor(band.min) }} /></div><span>{count}</span>
-            </div>;
-          })}</div>
-            <label className="mt-5 block border-t border-border pt-4 text-xs text-muted-foreground">Minimum score shown · {minimum}%
-              <input className="mt-2 w-full accent-primary" type="range" min={0} max={100} value={minimum} onChange={event => setMinimum(Number(event.target.value))} /></label>
-          </Panel>
-        </div>
-      </div>}
-    </details>
+      <div className="grid gap-5 xl:grid-cols-3">
+        <Panel title="Security check overview" className="min-w-0">
+          <ResponsiveContainer width="100%" height={252}><RadarChart data={chart} outerRadius="55%">
+            <PolarGrid stroke="var(--border)" /><PolarAngleAxis dataKey="axis" tick={{ fontSize: 9, fill: "var(--muted-foreground)" }} />
+            <PolarRadiusAxis domain={[0,100]} tick={false} axisLine={false} />
+            <Radar dataKey="score" name="Check score" stroke="var(--primary)" fill="var(--primary)" fillOpacity={0.17} />
+            <Tooltip formatter={value => Number(value).toFixed(2) + "%"} />
+          </RadarChart></ResponsiveContainer>
+        </Panel>
+        <Panel title="Security check scores" className="min-w-0">
+          <ResponsiveContainer width="100%" height={252}><BarChart data={orderedChart} layout="vertical" margin={{ left: 0, right: 8 }}>
+            <XAxis type="number" domain={[0,100]} ticks={[0,25,50,75,100]} tick={{ fontSize: 10 }} />
+            <YAxis dataKey="axis" type="category" width={76} tick={{ fontSize: 10 }} />
+            <Tooltip formatter={value => Number(value).toFixed(2) + "%"} /><Bar dataKey="score" name="Check score" radius={[0,3,3,0]}>
+              {orderedChart.map(item => <Cell key={item.label} fill={colorFor(item.score / 100)} />)}
+            </Bar>
+          </BarChart></ResponsiveContainer>
+        </Panel>
+        <Panel title="Score breakdown"><div className="space-y-3">{bands.map(band => {
+          const count = rows.filter(row => bandFor(row.hybrid_probability) === band).length;
+          return <div key={band.name} title={band.name + " band starts at " + Math.round(band.min * 100) + "%"} className="grid grid-cols-[5rem_1fr_1rem] items-center gap-2 text-sm">
+            <span><RiskBadge level={band.level}>{band.name}</RiskBadge></span>
+            <div className="h-2 rounded bg-muted"><div className="h-full rounded" style={{ width: `${100 * count / rows.length}%`, backgroundColor: colorFor(band.min) }} /></div><span>{count}</span>
+          </div>;
+        })}</div>
+          <label className="mt-5 block border-t border-border pt-4 text-xs text-muted-foreground">Minimum score shown · {minimum}%
+            <input className="mt-2 w-full accent-primary" type="range" min={0} max={100} value={minimum} onChange={event => setMinimum(Number(event.target.value))} /></label>
+        </Panel>
+      </div>
+    </section>
     <div className="mb-6 grid items-start gap-5 lg:grid-cols-5">
       <Panel title="Safety checks" className="min-w-0 lg:col-span-3">
         <div className="divide-y divide-border">{visible.map(row => <div key={row.label}>
@@ -190,19 +216,19 @@ export function ContractReview({ report, source, filename }: { report: DiveRepor
       </Panel>
       <div className="grid min-w-0 gap-5 lg:col-span-2">
         <Panel title="Save & share"><div className="grid gap-2">
-          <Button className="justify-start" variant="outline" onClick={() => downloadFile("contract-audit.json", JSON.stringify({ ...report, reviewed_checks: reviewed }, null, 2), "application/json")}><FileJson />Download detailed report</Button>
-          <Button className="justify-start" variant="outline" onClick={() => downloadFile("contract-findings.csv", toCsv(csv))}><Download />Download issue spreadsheet</Button>
+          <Button className="justify-start" variant="outline" disabled={exporting} onClick={() => void exportReport()}>
+            {exporting ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Download aria-hidden="true" />}
+            {exporting ? "Generating report…" : "Download Security Report (PDF)"}
+          </Button>
           <Button className="justify-start" variant="outline" onClick={async () => { try { await navigator.clipboard.writeText(summary); toast.success("Review summary copied"); } catch { toast.error("Could not copy the summary"); } }}><Copy />Copy review summary</Button>
         </div></Panel>
-        <Panel title="Fixes to review"><div className="space-y-2.5">
-          {flagged.map(({ label }) => <label key={label} className="flex items-start gap-2.5 text-sm">
-            <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-primary" checked={reviewed.includes(label)} onChange={e => {
-              const checked = e.target.checked;
-              setReviewed(current => checked ? [...new Set([...current, label])] : current.filter(item => item !== label));
-            }} />{reviewGuidance[label].review}
-          </label>)}
-          <p className="text-xs text-muted-foreground">{flagged.length ? `${flagged.filter(row => reviewed.includes(row.label)).length} of ${flagged.length} reviewed` : "No flagged checks to review."}</p>
-        </div></Panel>
+        <Panel title="Fixes to review">
+          {flagged.length ? (
+            <ul className="list-disc space-y-2.5 pl-4 text-sm marker:text-muted-foreground">
+              {flagged.map(({ label }) => <li key={label}>{reviewGuidance[label].review}</li>)}
+            </ul>
+          ) : <p className="text-xs text-muted-foreground">No flagged checks to review.</p>}
+        </Panel>
       </div>
     </div>
     <section id="contract-source" tabIndex={-1} className="scroll-mt-4"><Panel title="Highlighted code for your developer">
@@ -218,9 +244,9 @@ export function ContractReview({ report, source, filename }: { report: DiveRepor
           <Button type="button" variant="outline" size="sm" onClick={() => showLine(activeLine.number)}>Show in source</Button>
         </div>
         <code className="mt-2 block whitespace-pre-wrap break-all text-sm font-semibold">{activeLine.text.trim()}</code>
-        <p className="mt-1 text-xs text-muted-foreground">Source pattern for review. DIVE flags issues at the contract level.</p>
+        <p className="mt-1 text-xs text-muted-foreground">Highlights mark source patterns to inspect for contract-level alerts.</p>
       </div> : <p className="mb-3 text-sm text-muted-foreground">{flagged.length
-        ? "DIVE flagged this contract, but no matching line was found for the flagged checks."
+        ? "Review the contract for the flagged issues. There were no matching lines to highlight."
         : "No checks were flagged, so there are no highlighted lines."}</p>}
       <div ref={sourceViewer} className="max-h-[480px] overflow-auto rounded border border-border bg-muted font-mono text-xs" tabIndex={0} aria-label="Line-numbered Solidity source">
         <div className="w-max min-w-full">{listing.map(line => <div key={line.number} id={`contract-line-${line.number}`} tabIndex={-1}

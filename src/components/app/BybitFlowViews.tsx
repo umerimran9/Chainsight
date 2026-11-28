@@ -1,7 +1,8 @@
 import { useId, useMemo, useState, type KeyboardEvent } from "react";
 import { ArrowRight, ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { chronological, groupByCounterparty, otherAddress, relatedTransfers, transferTime, type FlowDirection, type FlowTransfer } from "@/lib/bybit-flow";
+import { chronological, groupDirectionalTransfers, otherAddress, relatedTransfers, transferTime, type FlowDirection, type FlowTransfer } from "@/lib/bybit-flow";
+import { DIRECTIONAL_WIDTH, NODE_HEIGHT, NODE_WIDTH, X, amountLabel, colors, directionalEdge, directionalLane, directionalLayout } from "@/lib/directional-flow-layout";
 import { useModuleState } from "@/lib/module-state";
 import { shortAddr } from "@/lib/types";
 
@@ -24,7 +25,7 @@ function TransferButton({ row, selectedId, onSelect }: Pick<ViewProps, "selected
   );
 }
 
-function TransferList({ rows, selectedId, onSelect }: Pick<ViewProps, "rows" | "selectedId" | "onSelect">) {
+export function TransferList({ rows, selectedId, onSelect }: Pick<ViewProps, "rows" | "selectedId" | "onSelect">) {
   if (!rows.length) return <p className="py-2 text-sm text-muted-foreground">No transfers in this connection.</p>;
   return (
     <ul className="max-h-56 divide-y divide-border overflow-y-auto text-sm">
@@ -42,7 +43,7 @@ function TransferList({ rows, selectedId, onSelect }: Pick<ViewProps, "rows" | "
   );
 }
 
-function activateSvg(action: () => void) {
+export function activateSvg(action: () => void) {
   return {
     role: "button",
     tabIndex: 0,
@@ -56,27 +57,15 @@ function activateSvg(action: () => void) {
   };
 }
 
-const NODE_WIDTH = 166;
-const NODE_HEIGHT = 60;
-const LANE_GAP = 76;
-const X = { incoming: 12, sender: 260, recipient: 536, outgoing: 784 };
-const colors = { incoming: "#4386c4", center: "#9265c2", outgoing: "#188776" };
-
 type ExpandedWallet = { direction: FlowDirection; address: string };
-
-function amountLabel(row: FlowTransfer) {
-  return [row.amount, row.asset_symbol || row.asset.split(" [")[0]].filter(Boolean).join(" ");
-}
 
 export function DirectionalFlowGraph({ rows, anchor, selectedId, onSelect, viewKey }: AnchorProps) {
   const marker = useId();
   const [expanded, setExpanded] = useModuleState<ExpandedWallet | null>(viewKey + ":wallet", null);
   const [hover, setHover] = useState<string | null>(null);
   const [keyboardFocus, setKeyboardFocus] = useState<string | null>(null);
-  const upstream = useMemo(() => groupByCounterparty(relatedTransfers(rows, anchor, "incoming"), "incoming"), [rows, anchor]);
-  const downstream = useMemo(() => groupByCounterparty(relatedTransfers(rows, anchor, "outgoing"), "outgoing"), [rows, anchor]);
-  const height = Math.max(188, Math.max(upstream.length, downstream.length) * LANE_GAP + 48);
-  const middle = Math.min(210, (height + 32) / 2);
+  const { upstream, downstream } = useMemo(() => groupDirectionalTransfers(rows, anchor), [rows, anchor]);
+  const { height, middle } = directionalLayout(upstream.length, downstream.length);
   const groups = expanded?.direction === "incoming" ? upstream : downstream;
   const focused = expanded ? groups.find((group) => group.address === expanded.address) : undefined;
   const farther = new Map<string, FlowTransfer>();
@@ -109,8 +98,7 @@ export function DirectionalFlowGraph({ rows, anchor, selectedId, onSelect, viewK
 
   function edge(fromX: number, fromY: number, toX: number, toY: number, label: string,
     role: keyof typeof colors, action: () => void, selected: boolean, emphasized: boolean) {
-    const control = (fromX + toX) / 2;
-    const d = "M" + fromX + "," + fromY + " C" + control + "," + fromY + " " + control + "," + toY + " " + toX + "," + toY;
+    const d = directionalEdge(fromX, fromY, toX, toY);
     return (
       <g {...activateSvg(action)} aria-label={label} aria-pressed={selected}>
         <title>{label}</title>
@@ -124,7 +112,7 @@ export function DirectionalFlowGraph({ rows, anchor, selectedId, onSelect, viewK
   function branch(group: (typeof upstream)[number], index: number, direction: FlowDirection) {
     const incoming = direction === "incoming";
     const x = incoming ? X.incoming : X.outgoing;
-    const y = 76 + index * LANE_GAP;
+    const y = directionalLane(index);
     const key = direction + ":" + group.address;
     const single = group.transfers.length === 1 ? group.transfers[0] : undefined;
     const caption = single?.id ?? group.transfers.length + " transfers";
@@ -162,7 +150,7 @@ export function DirectionalFlowGraph({ rows, anchor, selectedId, onSelect, viewK
       </div>
       <p className="text-sm text-muted-foreground">Follow the arrows from left to right. Hover or focus a branch to highlight it. Select a wallet or arrow to inspect its transfers.</p>
       <div role="region" aria-label="Directional flow graph" tabIndex={0} className="max-h-[32rem] overflow-auto rounded-md border border-border bg-background">
-        <svg viewBox={"0 0 962 " + height} width="100%" height={height} className="min-w-[962px]">
+        <svg viewBox={"0 0 " + DIRECTIONAL_WIDTH + " " + height} width="100%" height={height} className="min-w-[962px]">
           <defs>{(["incoming", "center", "outgoing"] as const).map((role) =>
             <marker key={role} id={marker + role} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
               <path d="M0 0 L8 4 L0 8Z" fill={colors[role]} />
